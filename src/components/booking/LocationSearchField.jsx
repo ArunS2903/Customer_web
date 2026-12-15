@@ -1,0 +1,458 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  SEARCH_ATTRIBUTION,
+  getCurrentCoordinates,
+  newSearchSession,
+  resolveSuggestion,
+  searchAddresses,
+} from '../../lib/places';
+import { readRecentPlaces, rememberPlace } from '../../lib/recentPlaces';
+import { api, unwrap } from '../../lib/api';
+import { useAuth } from '../../auth/AuthContext';
+import { shortAddress } from '../../lib/format';
+import { PinIcon } from '../icons';
+
+/**
+ * A type-ahead for a pickup or drop-off.
+ *
+ * This is the ARIA combobox pattern rather than an input with a div under it,
+ * which matters more here than on most fields: the value a customer is
+ * choosing decides where a driver is sent, so it has to be reachable and
+ * confirmable from the keyboard alone. Arrow keys move the active option,
+ * Enter takes it, Escape closes without changing anything, and the input
+ * carries `aria-activedescendant` so a screen reader reads each option as it
+ * is moved over.
+ *
+ * **Typing never sets the value.** Only choosing an option does. The backend
+ * requires coordinates with every address - `placeInput` rejects an address
+ * without a latitude and longitude - because a silently failed geocode would
+ * send a driver to the wrong place. A half-typed string has no coordinates, so
+ * it is not a place, and this field will not pretend otherwise: blurring with
+ * unconfirmed text restores whatever was last chosen.
+ *
+ * The list is as wide as the cell on a phone and never narrower than 21rem on
+ * a desktop: a cell in the search row is about 220px, which would truncate
+ * every suggestion to uselessness.
+ *
+ * With an empty box it offers what needs no network at all - the browser's own
+ * location, the customer's saved addresses, and recent places from this
+ * browser - so the common cases cost nothing and work when search is down.
+ */
+
+const DEBOUNCE_MS = 450;
+const MIN_QUERY = 3;
+
+export function LocationSearchField({
+  id: providedId,
+  label,
+  placeholder,
+  value,
+  onChange,
+  tone = 'pickup',
+  invalid = false,
+  divided = false,
+  className = '',
+}) {
+  const generatedId = useId();
+  const id = providedId || generatedId;
+  const listboxId = `${id}-listbox`;
+
+  const { isAuthenticated } = useAuth();
+
+  const [query, setQuery] = useState('');
+  const [typing, setTyping] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState([]);
+
+  const containerRef = useRef(null);
+  const inputRef = useRef(null);
+  const listRef = useRef(null);
+
+  const recent = useMemo(() => readRecentPlaces(), [open]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setTyping(false);
+    setQuery('');
+    setActiveIndex(-1);
+    setError(null);
+  }, []);
+
+
+  // Saved addresses are fetched once, on the first time the field is opened -
+  // a customer who never touches the box should not cost a request.
+  const [savedLoaded, setSavedLoaded] = useState(false);
+  useEffect(() => {
+    if (!open || savedLoaded || !isAuthenticated) return undefined;
+
+    const controller = new AbortController();
+    setSavedLoaded(true);
+
+    api
+      .get('/customers/me/addresses', { signal: controller.signal })
+      .then((response) => setSaved(unwrap(response)?.items || []))
+      .catch(() => {
+        // A convenience list. Its absence is not worth a message.
+      });
+
+    return () => controller.abort();
+  }, [open, savedLoaded, isAuthenticated]);
+
+  /**
+   * The options on offer, as one flat list so the arrow keys can walk it
+   * without caring which section an option came from.
+   */
+  const options = useMemo(() => {
+    const trimmed = query.trim();
+
+    if (trimmed.length >= MIN_QUERY) {
+      return results.map((suggestion) => ({
+        key: suggestion.placeId,
+        kind: 'suggestion',
+        title: suggestion.title,
+        subtitle: suggestion.subtitle,
+        suggestion,
+      }));
+    }
+
+    const list = [{ key: 'current', kind: 'current', title: 'Use my current location', subtitle: 'From this device' }];
+
+    saved.forEach((address) => {
+      if (!Number.isFinite(address.latitude) || !Number.isFinite(address.longitude)) return;
+      list.push({
+        key: `saved:${address.id}`,
+        kind: 'saved',
+        title: address.label || 'Saved place',
+        subtitle: shortAddress(address.address),
+        place: {
+          address: address.address,
+          latitude: address.latitude,
+          longitude: address.longitude,
+          label: address.label,
+        },
+      });
+    });
+
+    recent.forEach((place, index) => {
+      list.push({
+        key: `recent:${index}`,
+        kind: 'recent',
+        title: shortAddress(place.address),
+        subtitle: 'Recent',
+        place,
+      });
+    });
+
+    return list;
+  }, [query, results, saved, recent]);
+
+  // Debounced search. Every run aborts the one before it, which keeps us
+  // inside the keyless provider's one-request-a-second fair use and stops an
+  // early reply landing after a later one.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!typing || trimmed.length < MIN_QUERY) {
+      setResults([]);
+      setLoading(false);
+      setError(null);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    const timer = setTimeout(() => {
+      searchAddresses(trimmed, { signal: controller.signal })
+        .then((found) => {
+          if (controller.signal.aborted) return;
+          setResults(found);
+          setActiveIndex(found.length > 0 ? 0 : -1);
+        })
+        .catch((caught) => {
+          if (controller.signal.aborted || caught?.name === 'AbortError') return;
+          setResults([]);
+          setError(caught?.message || 'Address search is unavailable right now.');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, typing]);
+
+  // Close on a click elsewhere. A list left open floats over the page.
+  useEffect(() => {
+    if (!open) return undefined;
+
+    function onPointerDown(event) {
+      if (!containerRef.current?.contains(event.target)) close();
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [open, close]);
+
+  // Keep the active option in view when the arrows walk past the fold.
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    listRef.current
+      ?.querySelector(`#${CSS.escape(`${id}-option-${activeIndex}`)}`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, id]);
+
+  const commit = useCallback(
+    (place) => {
+      if (!place) return;
+      onChange(place);
+      rememberPlace(place);
+      // A finished choice ends the Google billing session; the next search
+      // starts a fresh one.
+      newSearchSession();
+      close();
+      inputRef.current?.blur();
+    },
+    [onChange, close]
+  );
+
+  async function choose(option) {
+    if (!option || busy) return;
+
+    try {
+      setBusy(true);
+      setError(null);
+
+      if (option.kind === 'current') {
+        const coords = await getCurrentCoordinates();
+        commit({
+          address: `Current location (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        });
+        return;
+      }
+
+      if (option.place) {
+        commit(option.place);
+        return;
+      }
+
+      commit(await resolveSuggestion(option.suggestion));
+    } catch (caught) {
+      setError(caught?.message || 'Could not use that place. Choose another.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleKeyDown(event) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      if (options.length === 0) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActiveIndex((current) => (current + step + options.length) % options.length);
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      if (open && activeIndex >= 0 && options[activeIndex]) {
+        event.preventDefault();
+        choose(options[activeIndex]);
+      }
+      return;
+    }
+
+    if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  }
+
+  const displayValue = typing ? query : value ? shortAddress(value.address) : '';
+  const showAttribution = SEARCH_ATTRIBUTION && query.trim().length >= MIN_QUERY;
+
+  return (
+    <div
+      ref={containerRef}
+      className={[
+        'relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition',
+        divided ? 'xl:border-l xl:border-slate-200/80 dark:xl:border-night-border' : '',
+        invalid ? 'bg-red-50 ring-1 ring-inset ring-red-300 dark:bg-red-950/30 dark:ring-red-800' : '',
+        className,
+      ].join(' ')}
+    >
+      <PinIcon
+        className={`h-5 w-5 shrink-0 ${tone === 'pickup' ? 'text-emerald-600' : 'text-red-500'}`}
+      />
+
+      <div className="min-w-0 flex-1">
+        <label
+          htmlFor={id}
+          className="block cursor-pointer text-xs font-medium text-slate-500 dark:text-slate-400"
+        >
+          {label}
+        </label>
+
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          role="combobox"
+          autoComplete="off"
+          aria-expanded={open}
+          aria-controls={listboxId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? 'search-errors' : undefined}
+          placeholder={placeholder}
+          value={displayValue}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setTyping(true);
+            setOpen(true);
+            setQuery(event.target.value);
+            setActiveIndex(-1);
+          }}
+          onKeyDown={handleKeyDown}
+          className="w-full truncate border-0 bg-transparent p-0 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-0 dark:text-white dark:placeholder:text-slate-500"
+        />
+      </div>
+
+      {value && !typing ? (
+        <button
+          type="button"
+          onClick={() => {
+            onChange(null);
+            inputRef.current?.focus();
+          }}
+          aria-label={`Clear ${label.toLowerCase()}`}
+          className="shrink-0 rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700"
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+            <path d="M6.3 5.2 5.2 6.3 8.9 10l-3.7 3.7 1.1 1.1L10 11.1l3.7 3.7 1.1-1.1L11.1 10l3.7-3.7-1.1-1.1L10 8.9 6.3 5.2Z" />
+          </svg>
+        </button>
+      ) : null}
+
+      {open ? (
+        <div className="absolute left-0 right-0 top-full z-50 mt-2 min-w-[21rem] max-w-[calc(100vw_-_2rem)] overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 dark:bg-night-surface dark:ring-night-border">
+          {loading ? (
+            <p className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">Searching…</p>
+          ) : null}
+
+          {error ? (
+            <p className="px-4 py-3 text-sm text-red-600 dark:text-red-400">{error}</p>
+          ) : null}
+
+          {!loading && !error && options.length === 0 ? (
+            <p className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
+              {query.trim().length >= MIN_QUERY
+                ? 'No matching places. Try a different spelling, or a nearby landmark.'
+                : `Type at least ${MIN_QUERY} characters to search for a place.`}
+            </p>
+          ) : null}
+
+          <ul ref={listRef} id={listboxId} role="listbox" aria-label={label} className="max-h-72 overflow-y-auto">
+            {options.map((option, index) => (
+              <li key={option.key}>
+                <button
+                  id={`${id}-option-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  disabled={busy}
+                  // `onMouseDown` rather than `onClick`: the input's blur would
+                  // otherwise close the list before the click ever lands.
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    choose(option);
+                  }}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  className={[
+                    'flex w-full items-center gap-3 px-4 py-2.5 text-left transition disabled:opacity-60',
+                    index === activeIndex ? 'bg-brand-50 dark:bg-brand-900/40' : '',
+                  ].join(' ')}
+                >
+                  <OptionIcon kind={option.kind} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-ink dark:text-white">
+                      {option.title}
+                    </span>
+                    {option.subtitle ? (
+                      <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {option.subtitle}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {showAttribution ? (
+            <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400 dark:border-night-border dark:text-slate-500">
+              {SEARCH_ATTRIBUTION}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function OptionIcon({ kind }) {
+  const common = 'h-5 w-5 shrink-0';
+
+  if (kind === 'current') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={`${common} text-brand-600`} aria-hidden="true">
+        <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.7" />
+        <path
+          d="M12 2.6v3.2M12 18.2v3.2M2.6 12h3.2M18.2 12h3.2"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+        <circle cx="12" cy="12" r="7.6" stroke="currentColor" strokeWidth="1.7" />
+      </svg>
+    );
+  }
+
+  if (kind === 'saved') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={`${common} text-amber-500`} aria-hidden="true">
+        <path
+          d="M12 3.6 14.6 9l5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.5 9.8 9.4 9Z"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (kind === 'recent') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={`${common} text-slate-400`} aria-hidden="true">
+        <circle cx="12" cy="12" r="8.4" stroke="currentColor" strokeWidth="1.7" />
+        <path d="M12 7.4V12l3 1.9" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  return <PinIcon className={`${common} text-slate-400`} />;
+}

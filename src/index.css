@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Smooth in-page scrolling, but never for someone who has asked the OS to
+     reduce motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  body {
+    /* The app's two backgrounds: `AppColors.lightBackground` / `darkBackground`. */
+    @apply bg-[#f1f3ff] text-ink antialiased dark:bg-night-bg dark:text-slate-100;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  /* A single visible focus ring for keyboard users, since several controls
+     override Tailwind's default outline. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-600 ring-offset-2;
+  }
+
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  /* Safari renders a native inner spin area on date and time inputs that
+     breaks the field's own padding. */
+  input[type='date'],
+  input[type='time'] {
+    min-height: 2.75rem;
+  }
+
+  /* The native calendar and clock pickers draw a dark glyph that disappears
+     against a dark field, so it is inverted with the scheme. */
+  .dark input[type='date']::-webkit-calendar-picker-indicator,
+  .dark input[type='time']::-webkit-calendar-picker-indicator {
+    filter: invert(1) opacity(0.7);
+  }
+}
+
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    .animate-spin,
+    .animate-pulse,
+    .animate-fade-in {
+      animation: none !important;
+    }
+  }
+
+  /* Tap targets stay at least 44px on touch screens, matching the app's 48dp
+     minimum. */
+  @media (pointer: coarse) {
+    .tap-target {
+      min-height: 44px;
+    }
+  }
+}
+
+@layer utilities {
+  /* Horizontal strips (the fleet row, the tab bar) scroll without a visible
+     bar, which is what the app's own scroll views look like. */
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Keeps the mobile bottom bar clear of the home indicator. */
+  .pb-safe {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+  }
+}

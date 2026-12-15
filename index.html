@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Hire a car with a driver from PP Track. Pick your dates, choose a vehicle and confirm your booking online."
+    />
+    <!-- Kept in step with the chosen scheme by ThemeProvider. -->
+    <meta name="theme-color" content="#0055fd" />
+    <!--
+      Paints the first frame in the scheme the customer last chose, before React
+      mounts. Without this a dark-mode visitor gets a white flash on every load.
+    -->
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('travels.customer.themeMode') || 'system';
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          }
+        } catch (error) {
+          /* No stored preference, or storage refused: light is the default. */
+        }
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="/logo-mark.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>PP Track - Book a vehicle</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
