@@ -55,7 +55,7 @@ export function HomePage() {
       <HomeHero serviceMode={serviceMode} onServiceMode={setServiceMode} />
 
       {/* The search bar rides up over the hero, as in the reference. */}
-      <Container className="relative z-10 -mt-24 sm:-mt-28 lg:-mt-32">
+      <Container className="relative z-10 -mt-16 sm:-mt-28 lg:-mt-32">
         <BookingSearchCard
           maxDays={hireMaxDays || HIRE_LIMITS.MAX_DAYS}
           maxAdvanceDays={hireMaxAdvanceDays || HIRE_LIMITS.MAX_ADVANCE_DAYS}
@@ -67,7 +67,7 @@ export function HomePage() {
 
         {!isAuthenticated ? (
           <Alert tone="info" className="mt-4">
-            You can browse the fleet and price a hire now.{' '}
+            You can browse our fleet now.{' '}
             <Link to="/login" className="font-semibold underline">
               Sign in
             </Link>{' '}
@@ -75,8 +75,8 @@ export function HomePage() {
             <Link to="/register" className="font-semibold underline">
               create an account
             </Link>{' '}
-            when you are ready to confirm - we need a number to text your driver
-            details to.
+            with your mobile number when you are ready to book - we need a number
+            to text your driver details to.
           </Alert>
         ) : null}
       </Container>

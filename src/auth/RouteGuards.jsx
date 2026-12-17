@@ -33,9 +33,13 @@ export function ProtectedRoute() {
  */
 export function PublicOnlyRoute() {
   const { isAuthenticated, initialising } = useAuth();
+  const location = useLocation();
 
   if (initialising) return <FullPageSpinner label="Checking your session" />;
-  if (isAuthenticated) return <Navigate to="/" replace />;
+  if (isAuthenticated) {
+    const returnTo = location.state?.from || '/';
+    return <Navigate to={returnTo} replace />;
+  }
 
   return <Outlet />;
 }

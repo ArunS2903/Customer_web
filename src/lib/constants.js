@@ -356,13 +356,6 @@ export const CANCELLATION_REASONS = [
  */
 export const SERVICE_MODES = [
   { value: 'ride-now', label: 'Ride Now', longLabel: 'Ride Now' },
-  { value: 'airport', label: 'Airport', longLabel: 'Airport Transfer' },
   { value: 'hourly', label: 'Hourly', longLabel: 'Hourly Rental' },
-  { value: 'outstation', label: 'Outstation', longLabel: 'Outstation' },
-  /**
-   * The one mode that is not purely cosmetic: a tempo traveller is a vehicle
-   * class, so choosing it seeds the fleet page's `category` filter. Every
-   * other mode still creates the same hire, exactly as in the app.
-   */
   { value: 'tempo', label: 'Tempo', longLabel: 'Tempo Traveller', category: 'tempo' },
 ];

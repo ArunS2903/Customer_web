@@ -12,10 +12,11 @@ import { HireTotals } from '../components/booking/HireTotals';
 import { PaymentMethodSelector } from '../components/booking/PaymentMethodSelector';
 import { VehicleImage } from '../components/booking/VehicleImage';
 import { BusinessContactCard } from '../components/BusinessContactCard';
-import { Alert, EmptyState, FieldErrorList } from '../components/ui/Feedback';
+import { Alert, EmptyState, ErrorState, FieldErrorList } from '../components/ui/Feedback';
 import { Button } from '../components/ui/Button';
 import { Card, CardHeader, InfoList, InfoRow, RouteSummary } from '../components/ui/Card';
 import { TextAreaField } from '../components/ui/Field';
+import { SectionSpinner } from '../components/ui/Spinner';
 import { vehicleCategoryLabel } from '../lib/constants';
 
 /**
@@ -54,6 +55,7 @@ export function ConfirmBookingPage() {
   } = useBookingDraft();
 
   const [refreshing, setRefreshing] = useState(false);
+  const [quoteLoadError, setQuoteLoadError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
@@ -68,6 +70,7 @@ export function ConfirmBookingPage() {
       if (!draft.vehicle || !draft.startAt || !draft.endAt) return;
 
       setRefreshing(true);
+      setQuoteLoadError(null);
       if (!silent) setNotice(null);
 
       const previousTotal = draft.quote?.hire?.amountDue;
@@ -101,7 +104,12 @@ export function ConfirmBookingPage() {
           setNotice({ tone: 'success', message: 'Still available at this price.' });
         }
       } catch (caught) {
-        setNotice({ tone: 'error', message: toApiError(caught).message });
+        const normalised = toApiError(caught);
+        if (!draft.quote) {
+          setQuoteLoadError(normalised);
+        } else {
+          setNotice({ tone: 'error', message: normalised.message });
+        }
       } finally {
         setRefreshing(false);
       }
@@ -115,7 +123,7 @@ export function ConfirmBookingPage() {
   useEffect(() => {
     if (openedRef.current) return;
     openedRef.current = true;
-    if (isQuoteStale && draft.vehicle) doRefreshQuote({ silent: true });
+    if (isReadyToSearch && isQuoteStale && draft.vehicle) doRefreshQuote({ silent: true });
     // Only on mount: re-running on every quote change would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -174,7 +182,7 @@ export function ConfirmBookingPage() {
     }
   }
 
-  if (!isReadyToSearch || !vehicle || !quote) {
+  if (!isReadyToSearch || !vehicle) {
     return (
       <>
         <BookingSteps current={2} />
@@ -184,6 +192,32 @@ export function ConfirmBookingPage() {
             description="Choose your booking dates, pickup and drop locations, and a vehicle before confirming."
             action={<Button to="/">Complete booking</Button>}
           />
+        </Card>
+      </>
+    );
+  }
+
+  if (!quote) {
+    return (
+      <>
+        <BookingSteps current={2} />
+        <Card>
+          {quoteLoadError ? (
+            <>
+              <ErrorState
+                title="Could not price this booking"
+                message={quoteLoadError.message}
+                onRetry={() => doRefreshQuote({ silent: true })}
+              />
+              <div className="flex justify-center pb-6">
+                <Button variant="secondary" to="/vehicles">
+                  Back to vehicles
+                </Button>
+              </div>
+            </>
+          ) : (
+            <SectionSpinner label="Preparing your booking" />
+          )}
         </Card>
       </>
     );

@@ -3,7 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, toApiError, unwrap } from '../lib/api';
 import { VEHICLE_CATEGORIES, VEHICLE_SORTS } from '../lib/constants';
 import { formatDateTime, formatDays } from '../lib/format';
+import { useAuth } from '../auth/AuthContext';
 import { useBookingDraft } from '../booking/BookingDraftContext';
+import { BookingAuthPromptModal } from '../components/booking/BookingAuthPromptModal';
 import { BookingSteps } from '../components/booking/BookingSteps';
 import { VehicleCard } from '../components/booking/VehicleCard';
 import { Alert, EmptyState, ErrorState } from '../components/ui/Feedback';
@@ -50,6 +52,7 @@ const STATUS_FILTERS = [
 
 export function VehiclesPage() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
   const { draft, isReadyToSearch, hasPeriod, days, selectVehicle } = useBookingDraft();
 
   const [result, setResult] = useState(null);
@@ -76,6 +79,7 @@ export function VehiclesPage() {
 
   const [quotingId, setQuotingId] = useState(null);
   const [quoteError, setQuoteError] = useState(null);
+  const [authPromptVehicle, setAuthPromptVehicle] = useState(null);
 
   const load = useCallback(() => {
     const sortOption = VEHICLE_SORTS.find((option) => option.value === sort) || VEHICLE_SORTS[0];
@@ -165,8 +169,32 @@ export function VehiclesPage() {
     setSearchParams(next, { replace: true });
   }
 
+  function proceedToAuth(targetPath) {
+    const chosen = authPromptVehicle;
+    setAuthPromptVehicle(null);
+    if (chosen && isReadyToSearch) {
+      selectVehicle(chosen, null);
+    }
+    navigate(targetPath, {
+      state: {
+        from: isReadyToSearch ? '/confirm' : '/',
+        bookingVehicleName: chosen?.name || null,
+      },
+    });
+  }
+
   async function handleBook(vehicle) {
     // Without dates there is nothing to price, so send them to set some.
+    if (!hasPeriod) {
+      navigate('/');
+      return;
+    }
+
+    if (!isAuthenticated) {
+      setAuthPromptVehicle(vehicle);
+      return;
+    }
+
     if (!isReadyToSearch) {
       navigate('/');
       return;
@@ -419,6 +447,15 @@ export function VehiclesPage() {
         </Link>
         .
       </p>
+
+      <BookingAuthPromptModal
+        open={Boolean(authPromptVehicle)}
+        vehicle={authPromptVehicle}
+        days={hasPeriod ? days : 0}
+        onClose={() => setAuthPromptVehicle(null)}
+        onSignIn={() => proceedToAuth('/login')}
+        onCreateAccount={() => proceedToAuth('/register')}
+      />
     </>
   );
 }

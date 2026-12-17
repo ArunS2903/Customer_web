@@ -1,61 +1,96 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, toApiError, unwrap } from '../../lib/api';
+import { formatCountdown } from '../../lib/format';
 import {
   normalizePhone,
   validateEmail,
   validateFullName,
-  validatePassword,
+  validateOtp,
   validatePhone,
 } from '../../lib/validators';
+import { useAuth } from '../../auth/AuthContext';
+import { useBookingDraft } from '../../booking/BookingDraftContext';
+import { useServerConfig } from '../../config/ServerConfigContext';
 import { AuthLayout } from '../../components/layout/AuthLayout';
+import { OtpInput } from '../../components/OtpInput';
 import { Alert } from '../../components/ui/Feedback';
 import { Button } from '../../components/ui/Button';
-import { PasswordField, TextField } from '../../components/ui/Field';
+import { TextField } from '../../components/ui/Field';
 
 /**
- * Creating an account.
+ * Creating an account with mobile number and OTP verification.
  *
- * A mobile number has to be verified before the account exists: this form
- * sends a `register` OTP and hands the details to the OTP page, which verifies
- * the code and then calls `POST /auth/register` with the `verificationToken`
- * the server issued. Registering without that token is refused server-side, so
- * the two steps cannot be short-circuited.
+ * Step 1: Collect full name and mobile number, then send a `register` OTP.
+ * Step 2: Verify the OTP inline to obtain a one-use `verificationToken` and
+ *         create the account immediately (no password needed).
  *
- * The password is never carried further than the next page's router state, and
- * is never stored.
+ * After registration, the user is signed in and redirected to `returnTo`
+ * (e.g. `/confirm` to continue their booking).
  */
 export function RegisterPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = location.state?.from || '/';
+  const { adoptSession } = useAuth();
+  const { draft } = useBookingDraft();
+  const { otpLength, otpResendCooldownSeconds } = useServerConfig();
 
-  const [form, setForm] = useState({ fullName: '', phone: '', email: '', password: '' });
+  const returnTo = location.state?.from || '/';
+  const bookingVehicleName =
+    location.state?.bookingVehicleName ||
+    (returnTo === '/confirm' ? draft.vehicle?.name : null);
+  const isReturningToBooking = returnTo === '/confirm';
+
+  const [form, setForm] = useState({
+    fullName: '',
+    phone: location.state?.phone || '',
+    email: '',
+  });
+  const [needEmail, setNeedEmail] = useState(false);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
+
+  // --- Step 2: OTP verification --------------------------------------------
+  const [challenge, setChallenge] = useState(null);
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verificationToken, setVerificationToken] = useState(null);
+  const [resendIn, setResendIn] = useState(0);
+  const [expiresIn, setExpiresIn] = useState(0);
+
+  const codeLength = challenge?.length || otpLength || 6;
+
+  const ticking = resendIn > 0 || expiresIn > 0;
+  useEffect(() => {
+    if (!ticking) return undefined;
+    const timer = setInterval(() => {
+      setResendIn((current) => Math.max(0, current - 1));
+      setExpiresIn((current) => Math.max(0, current - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [ticking]);
 
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
     setErrors((current) => ({ ...current, [field]: null }));
+    if (field === 'phone' && formError?.code === 'ACCOUNT_EXISTS') {
+      setFormError(null);
+    }
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-
+  async function requestRegisterOtp() {
     const next = {
       fullName: validateFullName(form.fullName),
       phone: validatePhone(form.phone),
-      // Optional, but it is where a password reset code can be sent, so it is
-      // worth asking for while we have their attention.
-      email: validateEmail(form.email, { optional: true }),
-      password: validatePassword(form.password),
+      email: validateEmail(form.email, { optional: !needEmail }),
     };
     setErrors(next);
     if (Object.values(next).some(Boolean)) return;
 
     setFormError(null);
-    setSubmitting(true);
+    setSendingCode(true);
 
     try {
       const response = await api.post('/auth/send-otp', {
@@ -63,44 +98,145 @@ export function RegisterPage() {
         purpose: 'register',
         ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
       });
+      const fresh = unwrap(response);
 
-      navigate('/verify-otp', {
-        state: {
-          identifier: form.phone,
-          purpose: 'register',
-          challenge: unwrap(response),
-          registration: {
-            fullName: form.fullName.trim(),
-            email: form.email.trim().toLowerCase() || undefined,
-            password: form.password,
-          },
-          returnTo,
-        },
-      });
-    } catch (error) {
-      const normalised = toApiError(error);
-      setErrors(normalised.fields || {});
-      setFormError(normalised);
+      setChallenge(fresh);
+      setVerificationToken(null);
+      setResendIn(fresh.resendInSeconds ?? otpResendCooldownSeconds);
+      setExpiresIn(fresh.expiresInSeconds ?? 0);
+      setCode(fresh.devOtp || '');
+      setCodeError(null);
+    } catch (caught) {
+      const normalised = toApiError(caught);
+      if (normalised.code === 'OTP_NO_EMAIL_ON_ACCOUNT') {
+        setNeedEmail(true);
+        setErrors({ email: 'Enter an email address to receive your verification code.' });
+      } else {
+        setErrors(normalised.fields || {});
+        setFormError(normalised);
+      }
+
+      const retryAfter = Number(normalised.details?.retryAfterSeconds);
+      if (Number.isFinite(retryAfter) && retryAfter > 0) setResendIn(retryAfter);
     } finally {
-      setSubmitting(false);
+      setSendingCode(false);
     }
   }
+
+  async function handleVerifyAndCreate(submitted = code) {
+    if (!verificationToken) {
+      const problem = validateOtp(submitted, codeLength);
+      if (problem) {
+        setCodeError(problem);
+        return;
+      }
+    }
+
+    setCodeError(null);
+    setFormError(null);
+    setVerifying(true);
+
+    try {
+      let token = verificationToken;
+      if (!token) {
+        const verified = await api.post('/auth/verify-otp', {
+          phone: normalizePhone(form.phone),
+          purpose: 'register',
+          otp: submitted.trim(),
+          platform: 'web',
+        });
+        token = unwrap(verified)?.verificationToken;
+        setVerificationToken(token);
+      }
+
+      const created = await api.post('/auth/register', {
+        fullName: form.fullName.trim(),
+        phone: normalizePhone(form.phone),
+        ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
+        verificationToken: token,
+        platform: 'web',
+      });
+
+      adoptSession(unwrap(created));
+      navigate(returnTo, { replace: true });
+    } catch (caught) {
+      const normalised = toApiError(caught);
+
+      if (normalised.fields?.otp) {
+        setCodeError(normalised.fields.otp);
+        setCode('');
+      } else {
+        setErrors(normalised.fields || {});
+        setFormError(normalised);
+        if (normalised.code === 'VERIFICATION_TOKEN_EXPIRED' || normalised.code === 'VERIFICATION_TOKEN_INVALID') {
+          setVerificationToken(null);
+          setCode('');
+        }
+      }
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    if (challenge) {
+      handleVerifyAndCreate();
+    } else {
+      requestRegisterOtp();
+    }
+  }
+
+  const loginLinkState = {
+    from: returnTo,
+    bookingVehicleName,
+    ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
+  };
 
   return (
     <AuthLayout
       title="Create an account"
-      subtitle="We need a mobile number so we can text you your driver's details."
+      subtitle="Verify your mobile number with a one-time code to get started."
       footer={
         <p>
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+          <Link
+            to="/login"
+            state={loginLinkState}
+            className="font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          >
             Sign in
           </Link>
         </p>
       }
     >
+      {isReturningToBooking ? (
+        <Alert tone="info" className="mb-4">
+          Create an account to continue booking{' '}
+          {bookingVehicleName ? (
+            <strong className="font-semibold">{bookingVehicleName}</strong>
+          ) : (
+            'your vehicle'
+          )}
+          .
+        </Alert>
+      ) : null}
+
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {formError ? <Alert tone="error">{formError.message}</Alert> : null}
+        {formError ? (
+          <Alert
+            tone="error"
+            action={
+              formError.code === 'ACCOUNT_EXISTS' ? (
+                <Button variant="secondary" size="sm" to="/login" state={loginLinkState}>
+                  Sign in instead
+                </Button>
+              ) : null
+            }
+          >
+            {formError.message}
+          </Alert>
+        ) : null}
 
         <TextField
           label="Full name"
@@ -109,6 +245,8 @@ export function RegisterPage() {
           error={errors.fullName}
           autoComplete="name"
           autoCapitalize="words"
+          placeholder="Your full name"
+          disabled={Boolean(challenge)}
         />
 
         <TextField
@@ -119,33 +257,138 @@ export function RegisterPage() {
           autoComplete="tel"
           inputMode="tel"
           placeholder="98765 43210"
-          description="We will text a verification code to this number."
+          description={
+            challenge
+              ? undefined
+              : 'We will send a one-time verification code and your driver details to this number.'
+          }
+          disabled={Boolean(challenge)}
         />
 
-        <TextField
-          label="Email address"
-          hint="Optional"
-          type="email"
-          value={form.email}
-          onChange={(event) => update('email', event.target.value)}
-          error={errors.email}
-          autoComplete="email"
-          inputMode="email"
-          description="Lets you sign in by email and reset your password."
-        />
+        {needEmail ? (
+          <TextField
+            label="Email address"
+            type="email"
+            value={form.email}
+            onChange={(event) => update('email', event.target.value)}
+            error={errors.email}
+            autoComplete="email"
+            inputMode="email"
+            description="Your verification code will be sent to this email address."
+            disabled={Boolean(challenge)}
+          />
+        ) : null}
 
-        <PasswordField
-          label="Password"
-          value={form.password}
-          onChange={(event) => update('password', event.target.value)}
-          error={errors.password}
-          autoComplete="new-password"
-          description="At least 8 characters, with a letter and a number."
-        />
+        {!challenge ? (
+          <Button
+            type="submit"
+            variant="cta"
+            size="lg"
+            fullWidth
+            loading={sendingCode}
+            loadingLabel="Sending OTP"
+          >
+            Send OTP
+          </Button>
+        ) : (
+          <div className="animate-fade-in space-y-4 rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {challenge.deliveredTo && challenge.deliveryChannel
+                ? `We ${
+                    challenge.deliveryChannel === 'email' ? 'emailed' : 'sent'
+                  } a ${codeLength}-digit OTP to ${challenge.deliveredTo}.`
+                : challenge.maskedDestination
+                  ? `We sent a ${codeLength}-digit OTP to ${challenge.maskedDestination}.`
+                  : 'We sent you a verification code.'}
+            </p>
 
-        <Button type="submit" variant="cta" size="lg" fullWidth loading={submitting} loadingLabel="Sending code">
-          Send verification code
-        </Button>
+            {challenge.deliveryChannel && challenge.deliveryChannel !== 'sms' ? (
+              <Alert tone="info">
+                Sent via{' '}
+                {challenge.deliveryChannel === 'email'
+                  ? 'email'
+                  : challenge.deliveryChannel === 'whatsapp'
+                    ? 'WhatsApp'
+                    : challenge.deliveryChannel}
+                .
+              </Alert>
+            ) : null}
+
+            {challenge.devOtp ? (
+              <Alert tone="info" title="Development mode">
+                No message was sent because the server is using a mock provider.
+                Your OTP is{' '}
+                <span className="font-mono font-bold">{challenge.devOtp}</span>.
+              </Alert>
+            ) : null}
+
+            <OtpInput
+              value={code}
+              onChange={(next) => {
+                setCode(next);
+                setCodeError(null);
+              }}
+              onComplete={(complete) => handleVerifyAndCreate(complete)}
+              length={codeLength}
+              disabled={verifying}
+              error={Boolean(codeError)}
+            />
+
+            {codeError ? (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {codeError}
+              </p>
+            ) : null}
+
+            {expiresIn > 0 ? (
+              <p
+                className="text-center text-xs text-slate-500 dark:text-slate-400"
+                aria-live="polite"
+              >
+                This code expires in {formatCountdown(expiresIn)}.
+              </p>
+            ) : null}
+
+            <Button
+              type="submit"
+              variant="cta"
+              size="lg"
+              fullWidth
+              loading={verifying}
+              loadingLabel="Creating account"
+            >
+              {isReturningToBooking
+                ? 'Verify & continue booking'
+                : 'Verify & create account'}
+            </Button>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="ghost"
+                className="flex-1"
+                disabled={resendIn > 0 || verifying}
+                loading={sendingCode}
+                loadingLabel="Sending"
+                onClick={requestRegisterOtp}
+              >
+                {resendIn > 0 ? `Resend in ${formatCountdown(resendIn)}` : 'Resend OTP'}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setChallenge(null);
+                  setVerificationToken(null);
+                  setCode('');
+                  setCodeError(null);
+                  setFormError(null);
+                }}
+                disabled={verifying}
+              >
+                Change details
+              </Button>
+            </div>
+          </div>
+        )}
       </form>
     </AuthLayout>
   );

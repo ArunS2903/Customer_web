@@ -107,7 +107,7 @@ export function VehicleCard({ vehicle, days, onBook, booking = false, hasPeriod 
               loadingLabel="Pricing"
               onClick={() => onBook(vehicle)}
             >
-              {isUnderMaintenance ? 'Unavailable' : hasPeriod ? 'Book' : 'Choose dates'}
+              {isUnderMaintenance ? 'Unavailable' : hasPeriod ? 'Book Now' : 'Choose dates'}
             </Button>
             <Button variant="secondary" size="sm" to={`/vehicles/${vehicle.id}`}>
               View details

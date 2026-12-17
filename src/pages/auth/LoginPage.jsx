@@ -4,12 +4,15 @@ import { api, toApiError, unwrap } from '../../lib/api';
 import {
   identifierBody,
   looksLikeEmail,
+  normalizePhone,
   validateIdentifier,
   validateOtp,
   validatePasswordPresent,
+  validatePhone,
 } from '../../lib/validators';
 import { formatCountdown } from '../../lib/format';
 import { useAuth } from '../../auth/AuthContext';
+import { useBookingDraft } from '../../booking/BookingDraftContext';
 import { useServerConfig } from '../../config/ServerConfigContext';
 import { AuthLayout } from '../../components/layout/AuthLayout';
 import { OtpInput } from '../../components/OtpInput';
@@ -20,40 +23,28 @@ import { PasswordField, TextField } from '../../components/ui/Field';
 /**
  * Signing in.
  *
- * Two tabs, exactly as the app's login screen has them, because they are two
- * different things a customer may have: a password, or access to the phone or
- * inbox registered against the account.
+ * Mobile number + OTP verification is the default path so existing customers
+ * can sign in quickly with just their phone number. Password sign-in stays
+ * available on the second tab for customers who have set a password.
  *
- *  - **Password.** One field takes a mobile number *or* an email address and
- *    the request body is built from whichever it looks like, so a customer
- *    does not have to remember which they signed up with. A wrong password is
- *    shown against the password field rather than as a banner - it is a
- *    problem with that field, and a banner leaves the cursor sitting in a box
- *    that looks fine.
- *
- *  - **One-time code.** Requested and entered *on this page*, as the app's
- *    manual panel does, rather than on a separate screen. Verifying a `login`
- *    code signs the customer straight in; there is no second step to send them
- *    to, so sending them to one would be a navigation for its own sake.
- *
- * Where the code is delivered is not where it was addressed: the deployment
- * can route a code requested for a mobile number to the email registered
- * against it, so the panel reports `deliveryChannel` and `deliveredTo` rather
- * than telling somebody to wait for a text that is never coming.
- *
- * After signing in they are returned to wherever they were going, which in the
- * booking flow is the confirmation screen they were sent away from.
+ * After signing in, the customer is redirected back to where they came from
+ * (e.g. `/confirm` to continue their booking).
  */
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, adoptSession } = useAuth();
+  const { draft } = useBookingDraft();
   const { otpLength, otpResendCooldownSeconds } = useServerConfig();
 
   const returnTo = location.state?.from || '/';
+  const bookingVehicleName =
+    location.state?.bookingVehicleName ||
+    (returnTo === '/confirm' ? draft.vehicle?.name : null);
+  const prefilledPhone = location.state?.phone || '';
 
-  const [mode, setMode] = useState('password');
-  const [identifier, setIdentifier] = useState('');
+  const [mode, setMode] = useState('code');
+  const [identifier, setIdentifier] = useState(prefilledPhone);
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState(null);
@@ -69,8 +60,8 @@ export function LoginPage() {
   const [expiresIn, setExpiresIn] = useState(0);
 
   const codeLength = challenge?.length || otpLength || 6;
+  const isReturningToBooking = returnTo === '/confirm';
 
-  /** One timer for both countdowns - see the note in VerifyOtpPage. */
   const ticking = resendIn > 0 || expiresIn > 0;
   useEffect(() => {
     if (!ticking) return undefined;
@@ -81,22 +72,21 @@ export function LoginPage() {
     return () => clearInterval(timer);
   }, [ticking]);
 
-  // Switching tabs retires the panel: a code requested for one identifier must
-  // not be left on screen while a different one is typed.
+  // Changing the number retires the current OTP challenge so a code requested
+  // for one number cannot be submitted against another.
   const identifierRef = useRef(identifier);
   useEffect(() => {
     if (identifierRef.current !== identifier) {
       identifierRef.current = identifier;
       setChallenge(null);
       setCode('');
+      setCodeError(null);
     }
   }, [identifier]);
 
-  async function handlePasswordSubmit(event) {
+  async function handleFormSubmit(event) {
     event.preventDefault();
 
-    // Enter in the identifier field while the code tab is open should do what
-    // that tab does, not complain about a password nobody was asked for.
     if (mode === 'code') {
       if (challenge) handleVerifyCode();
       else handleSendCode();
@@ -117,7 +107,6 @@ export function LoginPage() {
       await login({ ...identifierBody(identifier), password, platform: 'web' });
       navigate(returnTo, { replace: true });
     } catch (error) {
-      // "That is not your password" belongs on the password field.
       if (error.code === 'INVALID_CREDENTIALS') {
         setErrors({ password: 'That mobile number, email or password is not right.' });
       } else {
@@ -129,9 +118,9 @@ export function LoginPage() {
     }
   }
 
-  /** Login option B, step one: ask for a code. */
+  /** Step 1 of Mobile + OTP login: request an OTP. */
   async function handleSendCode() {
-    const problem = validateIdentifier(identifier);
+    const problem = validatePhone(identifier);
     if (problem) {
       setErrors({ identifier: problem });
       return;
@@ -143,7 +132,7 @@ export function LoginPage() {
 
     try {
       const response = await api.post('/auth/send-otp', {
-        ...identifierBody(identifier),
+        phone: normalizePhone(identifier),
         purpose: 'login',
       });
       const fresh = unwrap(response);
@@ -151,15 +140,13 @@ export function LoginPage() {
       setChallenge(fresh);
       setResendIn(fresh.resendInSeconds ?? otpResendCooldownSeconds);
       setExpiresIn(fresh.expiresInSeconds ?? 0);
-      // Shown by the server only when a delivery provider is mocked, outside
-      // production. Pre-filling it is the documented testing affordance.
+      // Pre-filled only when the server explicitly returns devOtp in dev mode.
       setCode(fresh.devOtp || '');
       setCodeError(null);
     } catch (caught) {
       const normalised = toApiError(caught);
       setFormError(normalised);
 
-      // A cooldown error says when to try again; adopt it rather than guess.
       const retryAfter = Number(normalised.details?.retryAfterSeconds);
       if (Number.isFinite(retryAfter) && retryAfter > 0) setResendIn(retryAfter);
     } finally {
@@ -167,7 +154,7 @@ export function LoginPage() {
     }
   }
 
-  /** Step two: verifying a `login` code returns a full session. */
+  /** Step 2 of Mobile + OTP login: verify OTP and adopt session. */
   async function handleVerifyCode(submitted = code) {
     const problem = validateOtp(submitted, codeLength);
     if (problem) {
@@ -181,7 +168,7 @@ export function LoginPage() {
 
     try {
       const response = await api.post('/auth/verify-otp', {
-        ...identifierBody(identifier),
+        phone: normalizePhone(identifier),
         purpose: 'login',
         otp: submitted.trim(),
         platform: 'web',
@@ -197,8 +184,6 @@ export function LoginPage() {
         normalised.code === 'ACCOUNT_NOT_FOUND' ||
         normalised.code === 'ACCOUNT_SUSPENDED'
       ) {
-        // The panel cannot succeed for this account, so retire it rather than
-        // leave a code box that will never work.
         setChallenge(null);
         setFormError(normalised);
       } else {
@@ -211,29 +196,48 @@ export function LoginPage() {
     }
   }
 
-  const codeLabel = looksLikeEmail(identifier) ? 'Send me a code' : 'Text me a code';
+  const registerLinkState = {
+    from: returnTo,
+    bookingVehicleName,
+    ...(!looksLikeEmail(identifier) && identifier.trim() ? { phone: identifier.trim() } : {}),
+  };
 
   return (
     <AuthLayout
       title="Sign in"
-      subtitle="Use the same account as the mobile app - your bookings are the same either way."
+      subtitle="Enter your mobile number to receive a one-time verification code."
       footer={
         <p>
           New here?{' '}
-          <Link to="/register" className="font-semibold text-brand-700 hover:underline dark:text-brand-300">
+          <Link
+            to="/register"
+            state={registerLinkState}
+            className="font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          >
             Create an account
           </Link>
         </p>
       }
     >
-      {/* The two ways in. Tabs rather than a link, because they are equals. */}
+      {isReturningToBooking ? (
+        <Alert tone="info" className="mb-4">
+          Sign in to continue booking{' '}
+          {bookingVehicleName ? (
+            <strong className="font-semibold">{bookingVehicleName}</strong>
+          ) : (
+            'your vehicle'
+          )}
+          .
+        </Alert>
+      ) : null}
+
       <div
         className="mb-4 inline-flex w-full rounded-lg bg-slate-100 p-1 dark:bg-slate-800"
         role="tablist"
       >
         {[
+          { value: 'code', label: 'Mobile & OTP' },
           { value: 'password', label: 'Password' },
-          { value: 'code', label: 'One-time code' },
         ].map((option) => {
           const isActive = option.value === mode;
           return (
@@ -245,6 +249,7 @@ export function LoginPage() {
               onClick={() => {
                 setMode(option.value);
                 setFormError(null);
+                setErrors({});
               }}
               className={[
                 'tap-target flex-1 rounded-md px-3 py-2 text-sm font-semibold transition',
@@ -259,20 +264,37 @@ export function LoginPage() {
         })}
       </div>
 
-      <form onSubmit={handlePasswordSubmit} noValidate className="space-y-4">
-        {formError ? <Alert tone="error">{formError.message}</Alert> : null}
+      <form onSubmit={handleFormSubmit} noValidate className="space-y-4">
+        {formError ? (
+          <Alert
+            tone="error"
+            action={
+              formError.code === 'ACCOUNT_NOT_FOUND' ? (
+                <Button variant="secondary" size="sm" to="/register" state={registerLinkState}>
+                  Create account
+                </Button>
+              ) : null
+            }
+          >
+            {formError.code === 'ACCOUNT_NOT_FOUND'
+              ? 'No account found for this mobile number. Create an account to continue.'
+              : formError.message}
+          </Alert>
+        ) : null}
 
         <TextField
-          label="Mobile number or email"
+          label={mode === 'code' ? 'Mobile number' : 'Mobile number or email'}
           value={identifier}
           onChange={(event) => {
             setIdentifier(event.target.value);
             setErrors((current) => ({ ...current, identifier: null }));
+            if (formError?.code === 'ACCOUNT_NOT_FOUND') setFormError(null);
           }}
           error={errors.identifier || errors.phone || errors.email}
-          autoComplete="username"
-          inputMode={looksLikeEmail(identifier) ? 'email' : 'tel'}
+          autoComplete={mode === 'code' ? 'tel' : 'username'}
+          inputMode={mode === 'code' ? 'tel' : looksLikeEmail(identifier) ? 'email' : 'tel'}
           placeholder="98765 43210"
+          disabled={mode === 'code' && Boolean(challenge)}
         />
 
         {mode === 'password' ? (
@@ -304,7 +326,7 @@ export function LoginPage() {
               loading={submitting}
               loadingLabel="Signing in"
             >
-              Sign in
+              {isReturningToBooking ? 'Sign in & continue booking' : 'Sign in'}
             </Button>
           </>
         ) : (
@@ -312,18 +334,17 @@ export function LoginPage() {
             {!challenge ? (
               <>
                 <p className="text-sm leading-6 text-slate-600 dark:text-slate-400">
-                  We will send a {codeLength}-digit code to the mobile number or
-                  email address on your account. No password needed.
+                  We will send a {codeLength}-digit verification code to your mobile number.
                 </p>
                 <Button
+                  type="submit"
                   variant="cta"
                   size="lg"
                   fullWidth
                   loading={sendingCode}
-                  loadingLabel="Sending code"
-                  onClick={handleSendCode}
+                  loadingLabel="Sending OTP"
                 >
-                  {codeLabel}
+                  Send OTP
                 </Button>
               </>
             ) : (
@@ -332,30 +353,30 @@ export function LoginPage() {
                   {challenge.deliveredTo && challenge.deliveryChannel
                     ? `We ${
                         challenge.deliveryChannel === 'email' ? 'emailed' : 'sent'
-                      } a code to ${challenge.deliveredTo}.`
+                      } a ${codeLength}-digit OTP to ${challenge.deliveredTo}.`
                     : challenge.maskedDestination
-                      ? `We sent a code to ${challenge.maskedDestination}.`
-                      : 'We sent you a code.'}
+                      ? `We sent a ${codeLength}-digit OTP to ${challenge.maskedDestination}.`
+                      : 'We sent you a verification code.'}
                 </p>
 
-                {/*
-                  Called out when the code did not go where the customer typed -
-                  the single most confusing thing about this flow.
-                */}
                 {challenge.deliveryChannel &&
                 challenge.deliveryChannel !== 'sms' &&
                 !looksLikeEmail(identifier) ? (
                   <Alert tone="info">
-                    It was sent by{' '}
-                    {challenge.deliveryChannel === 'email' ? 'email' : challenge.deliveryChannel},
-                    not by text.
+                    Sent via{' '}
+                    {challenge.deliveryChannel === 'email'
+                      ? 'email'
+                      : challenge.deliveryChannel === 'whatsapp'
+                        ? 'WhatsApp'
+                        : challenge.deliveryChannel}
+                    .
                   </Alert>
                 ) : null}
 
                 {challenge.devOtp ? (
                   <Alert tone="info" title="Development mode">
                     No message was sent because the server is using a mock
-                    provider. Your code is{' '}
+                    provider. Your OTP is{' '}
                     <span className="font-mono font-bold">{challenge.devOtp}</span>.
                   </Alert>
                 ) : null}
@@ -388,14 +409,14 @@ export function LoginPage() {
                 ) : null}
 
                 <Button
+                  type="submit"
                   variant="cta"
                   size="lg"
                   fullWidth
                   loading={verifying}
-                  loadingLabel="Signing in"
-                  onClick={() => handleVerifyCode()}
+                  loadingLabel="Verifying"
                 >
-                  Sign in
+                  {isReturningToBooking ? 'Verify & continue booking' : 'Verify & sign in'}
                 </Button>
 
                 <div className="flex flex-wrap gap-2">
@@ -407,7 +428,7 @@ export function LoginPage() {
                     loadingLabel="Sending"
                     onClick={handleSendCode}
                   >
-                    {resendIn > 0 ? `Resend in ${formatCountdown(resendIn)}` : 'Resend code'}
+                    {resendIn > 0 ? `Resend in ${formatCountdown(resendIn)}` : 'Resend OTP'}
                   </Button>
                   <Button
                     variant="ghost"
@@ -418,7 +439,7 @@ export function LoginPage() {
                     }}
                     disabled={verifying}
                   >
-                    Cancel
+                    Change number
                   </Button>
                 </div>
               </div>

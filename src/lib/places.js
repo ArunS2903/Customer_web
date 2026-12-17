@@ -6,19 +6,18 @@
  * is an operational question and a silently failed geocode would send a driver
  * to the wrong place. So every source here produces both or produces nothing.
  *
- * Four sources, in the order the picker offers them:
+ * The location pickers combine these sources:
  *
  *   1. The browser's own location. No key, no quota, works offline-ish.
  *   2. The customer's saved addresses, from `GET /customers/me/addresses`.
  *      These already carry coordinates, set when they were saved.
  *   3. Recent places from this browser (see `recentPlaces.js`).
- *   4. Address search, which needs a Google Maps JavaScript API key.
+ *   4. Address search, which uses OpenStreetMap by default or Google Places
+ *      when a Maps JavaScript API key is configured.
+ *   5. Map selection, which reverse-geocodes a pin through OpenStreetMap.
  *
- * Only (4) needs configuration, and it degrades the same way the app does:
- * without `VITE_GOOGLE_MAPS_API_KEY` the app falls back to the on-device
- * geocoder, and a browser has no equivalent, so search is simply unavailable
- * and the picker says so by name. `isSearchConfigured` is what the UI asks, so
- * a missing key reads as a stated limitation rather than a defect.
+ * Google Places needs `VITE_GOOGLE_MAPS_API_KEY`; without it, address search
+ * uses the public Nominatim service instead.
  *
  * The HTTP Places endpoints are not usable from a browser - they send no CORS
  * headers - so this loads the Maps JavaScript API instead, which is the
@@ -32,11 +31,8 @@ const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
  * Two providers, and which one is in use is decided by one thing: whether a
  * Google key has been set.
  *
- *   `google` - Places Autocomplete. Better results, understands landmarks and
- *              business names, and is the provider the mobile app uses. It
- *              needs `VITE_GOOGLE_MAPS_API_KEY` and it is billed.
- *   `osm`    - OpenStreetMap's Nominatim. No key, no signup, CORS-enabled, so
- *              address search works out of the box.
+ *   `google` - Places Autocomplete, which needs a configured public API key.
+ *   `osm`    - OpenStreetMap's Nominatim, the no-key default.
  *
  * **Nominatim is a fair-use community service, not a production geocoder.** It
  * asks for at most one request a second per application and may rate-limit or
@@ -294,6 +290,25 @@ export async function resolveSuggestion(suggestion) {
     longitude: location.lng(),
     placeId: suggestion.placeId,
   };
+}
+
+/** Reverse-geocodes a map pin, falling back to coordinates at the call site. */
+export async function reverseGeocodeCoordinates(latitude, longitude, { signal } = {}) {
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    lat: String(latitude),
+    lon: String(longitude),
+    zoom: '18',
+  });
+  const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error('Address lookup is unavailable right now.');
+
+  const result = await response.json();
+  if (!result?.display_name) throw new Error('No address was found for this pin.');
+  return result.display_name;
 }
 
 /** `11.0183, 76.9725` - shown so a customer can see the coordinates in use. */

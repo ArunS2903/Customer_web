@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   SEARCH_ATTRIBUTION,
   getCurrentCoordinates,
@@ -10,7 +10,13 @@ import { readRecentPlaces, rememberPlace } from '../../lib/recentPlaces';
 import { api, unwrap } from '../../lib/api';
 import { useAuth } from '../../auth/AuthContext';
 import { shortAddress } from '../../lib/format';
+import { isWithinRamanathapuramDistrict } from '../../lib/serviceArea';
 import { PinIcon } from '../icons';
+import { Spinner } from '../ui/Spinner';
+
+const LocationMapPicker = lazy(() =>
+  import('./LocationMapPicker').then((module) => ({ default: module.LocationMapPicker }))
+);
 
 /**
  * A type-ahead for a pickup or drop-off.
@@ -34,9 +40,8 @@ import { PinIcon } from '../icons';
  * a desktop: a cell in the search row is about 220px, which would truncate
  * every suggestion to uselessness.
  *
- * With an empty box it offers what needs no network at all - the browser's own
- * location, the customer's saved addresses, and recent places from this
- * browser - so the common cases cost nothing and work when search is down.
+ * With an empty box it offers map selection, the browser's own location,
+ * saved addresses, and recent places from this browser.
  */
 
 const DEBOUNCE_MS = 450;
@@ -68,6 +73,7 @@ export function LocationSearchField({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState([]);
+  const [mapOpen, setMapOpen] = useState(false);
 
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -109,18 +115,30 @@ export function LocationSearchField({
    */
   const options = useMemo(() => {
     const trimmed = query.trim();
+    const mapOption = {
+      key: 'map',
+      kind: 'map',
+      title: 'Choose on map',
+      subtitle: 'Pan the map and drop a pin',
+    };
 
     if (trimmed.length >= MIN_QUERY) {
-      return results.map((suggestion) => ({
-        key: suggestion.placeId,
-        kind: 'suggestion',
-        title: suggestion.title,
-        subtitle: suggestion.subtitle,
-        suggestion,
-      }));
+      return [
+        mapOption,
+        ...results.map((suggestion) => ({
+          key: suggestion.placeId,
+          kind: 'suggestion',
+          title: suggestion.title,
+          subtitle: suggestion.subtitle,
+          suggestion,
+        })),
+      ];
     }
 
-    const list = [{ key: 'current', kind: 'current', title: 'Use my current location', subtitle: 'From this device' }];
+    const list = [
+      mapOption,
+      { key: 'current', kind: 'current', title: 'Use my current location', subtitle: 'From this device' },
+    ];
 
     saved.forEach((address) => {
       if (!Number.isFinite(address.latitude) || !Number.isFinite(address.longitude)) return;
@@ -172,7 +190,7 @@ export function LocationSearchField({
         .then((found) => {
           if (controller.signal.aborted) return;
           setResults(found);
-          setActiveIndex(found.length > 0 ? 0 : -1);
+          setActiveIndex(found.length > 0 ? 1 : 0);
         })
         .catch((caught) => {
           if (controller.signal.aborted || caught?.name === 'AbortError') return;
@@ -212,6 +230,13 @@ export function LocationSearchField({
   const commit = useCallback(
     (place) => {
       if (!place) return;
+      if (tone === 'pickup' && !isWithinRamanathapuramDistrict(place)) {
+        setError('Pickup must be within Ramanathapuram district. Choose a location inside the district.');
+        setOpen(true);
+        return;
+      }
+
+      setError(null);
       onChange(place);
       rememberPlace(place);
       // A finished choice ends the Google billing session; the next search
@@ -220,7 +245,7 @@ export function LocationSearchField({
       close();
       inputRef.current?.blur();
     },
-    [onChange, close]
+    [onChange, close, tone]
   );
 
   async function choose(option) {
@@ -229,6 +254,12 @@ export function LocationSearchField({
     try {
       setBusy(true);
       setError(null);
+
+      if (option.kind === 'map') {
+        close();
+        setMapOpen(true);
+        return;
+      }
 
       if (option.kind === 'current') {
         const coords = await getCurrentCoordinates();
@@ -285,18 +316,19 @@ export function LocationSearchField({
   const showAttribution = SEARCH_ATTRIBUTION && query.trim().length >= MIN_QUERY;
 
   return (
-    <div
-      ref={containerRef}
-      className={[
-        'relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition',
-        divided ? 'xl:border-l xl:border-slate-200/80 dark:xl:border-night-border' : '',
-        invalid ? 'bg-red-50 ring-1 ring-inset ring-red-300 dark:bg-red-950/30 dark:ring-red-800' : '',
-        className,
-      ].join(' ')}
-    >
-      <PinIcon
-        className={`h-5 w-5 shrink-0 ${tone === 'pickup' ? 'text-emerald-600' : 'text-red-500'}`}
-      />
+    <>
+      <div
+        ref={containerRef}
+        className={[
+          'relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition',
+          divided ? 'xl:border-l xl:border-slate-200/80 dark:xl:border-night-border' : '',
+          invalid ? 'bg-red-50 ring-1 ring-inset ring-red-300 dark:bg-red-950/30 dark:ring-red-800' : '',
+          className,
+        ].join(' ')}
+      >
+        <PinIcon
+          className={`h-5 w-5 shrink-0 ${tone === 'pickup' ? 'text-emerald-600' : 'text-red-500'}`}
+        />
 
       <div className="min-w-0 flex-1">
         <label
@@ -358,11 +390,9 @@ export function LocationSearchField({
             <p className="px-4 py-3 text-sm text-red-600 dark:text-red-400">{error}</p>
           ) : null}
 
-          {!loading && !error && options.length === 0 ? (
+          {!loading && !error && results.length === 0 && query.trim().length >= MIN_QUERY ? (
             <p className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
-              {query.trim().length >= MIN_QUERY
-                ? 'No matching places. Try a different spelling, or a nearby landmark.'
-                : `Type at least ${MIN_QUERY} characters to search for a place.`}
+              No matching places. Try a different spelling, or choose the map option above.
             </p>
           ) : null}
 
@@ -410,12 +440,45 @@ export function LocationSearchField({
           ) : null}
         </div>
       ) : null}
-    </div>
+      </div>
+      {mapOpen ? (
+        <Suspense
+          fallback={
+            <div role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50">
+              <Spinner className="h-6 w-6 text-white" label="Loading map" />
+            </div>
+          }
+        >
+          <LocationMapPicker
+            open
+            onClose={() => setMapOpen(false)}
+            onSelect={commit}
+            title={`Choose ${label.toLowerCase()} on the map`}
+            initialPlace={value}
+            restrictToRamanathapuram={tone === 'pickup'}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }
 
 function OptionIcon({ kind }) {
   const common = 'h-5 w-5 shrink-0';
+
+  if (kind === 'map') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={`${common} text-brand-600`} aria-hidden="true">
+        <path
+          d="m3.5 6 5-2.5 7 2.5 5-2.5v14l-5 2.5-7-2.5-5 2.5V6Z"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        <path d="M8.5 3.5v14m7-11.5v14" stroke="currentColor" strokeWidth="1.7" />
+      </svg>
+    );
+  }
 
   if (kind === 'current') {
     return (

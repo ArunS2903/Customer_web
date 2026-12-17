@@ -44,7 +44,7 @@ variable. **Every `VITE_*` value is inlined into the bundle and is public.**
 |---|---|
 | `VITE_API_BASE_URL` | Defaults to `http://localhost:5000/api/v1` |
 | `VITE_APP_NAME` | Defaults to `PP Track` |
-| `VITE_GOOGLE_MAPS_API_KEY` | Address search is unavailable, and the location picker says so by name. Booking still works |
+| `VITE_GOOGLE_MAPS_API_KEY` | Switches address autocomplete from OpenStreetMap to Google Places |
 
 ### Why the Maps key is optional
 
@@ -53,21 +53,22 @@ The backend needs an address *and* coordinates for a pickup and a drop
 operational question and a silently failed geocode sends a driver to the wrong
 place. So every way of choosing a location here produces both:
 
-1. **Address search** - Google Places, via the Maps JavaScript API. The only
-   one that needs a key.
-2. **The browser's own location** - coordinates with no street name, so the
+1. **Address search** - OpenStreetMap search works without a key; a configured
+   Google key switches autocomplete to Google Places.
+2. **Map selection** - pan an OpenStreetMap map under a fixed pin, with the
+   chosen coordinates reverse-geocoded to an address. Pickup selection is
+   limited to Ramanathapuram district; destinations are unrestricted.
+3. **The browser's own location** - coordinates with no street name, so the
    customer is asked to describe the spot. That is often better anyway: a
    pickup point is "the side gate", not an address.
-3. **Saved addresses** - `GET /customers/me/addresses`, which already carry
+4. **Saved addresses** - `GET /customers/me/addresses`, which already carry
    coordinates. Read-only here; they are managed in the mobile app.
-4. **Recent places** - this browser's own history, in `localStorage`.
+5. **Recent places** - this browser's own history, in `localStorage`.
 
-Without a key the first is simply absent and the picker states which value is
-missing, matching the app's rule that a missing integration downgrades a
-feature and says so rather than looking broken.
-
-Use a key **restricted to this website's origin**, distinct from the app's
-Android SDK key and from the backend's server key.
+OpenStreetMap search, map tiles, and reverse geocoding are subject to the
+provider's fair-use limits and attribution requirements. Use a key **restricted
+to this website's origin** if configuring Google Places, distinct from the
+app's Android SDK key and from the backend's server key.
 
 ## The booking flow
 
@@ -183,10 +184,8 @@ session is finished signs anybody out.
 
 ## Known limitations
 
-- **Address search needs a Maps key.** See above. Without one the other three
-  location sources carry the flow.
-- **No map.** The app draws the route on a Google map; this does not. The
-  backend returns `routePolyline` on a booking, so the seam exists.
+- **The route is not drawn on a map after booking.** The app draws the saved
+  route; the website currently shows its addresses as text.
 - **Profile editing is not here.** Name, mobile and email are shown read-only
   on the confirmation screen and changed in the mobile app.
 - **No live status updates.** The app subscribes to Socket.IO; this reads

@@ -129,8 +129,9 @@ export function VerifyOtpPage() {
           fullName: registration.fullName,
           phone: normalizePhone(identifier),
           ...(registration.email ? { email: registration.email } : {}),
-          password: registration.password,
-          confirmPassword: registration.password,
+          ...(registration.password
+            ? { password: registration.password, confirmPassword: registration.password }
+            : {}),
           verificationToken: data.verificationToken,
           platform: 'web',
         });

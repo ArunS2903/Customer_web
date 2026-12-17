@@ -4,7 +4,9 @@ import { api, toApiError, unwrap } from '../lib/api';
 import { titleCaseSpec, vehicleCategoryLabel } from '../lib/constants';
 import { formatDateTime, formatDays, formatMoney } from '../lib/format';
 import { vehiclePhotoUrls } from '../lib/media';
+import { useAuth } from '../auth/AuthContext';
 import { useBookingDraft } from '../booking/BookingDraftContext';
+import { BookingAuthPromptModal } from '../components/booking/BookingAuthPromptModal';
 import { BookingSteps } from '../components/booking/BookingSteps';
 import { VehicleAvailability } from '../components/booking/VehicleAvailability';
 import { VehicleImage } from '../components/booking/VehicleImage';
@@ -27,7 +29,8 @@ import { SectionSpinner } from '../components/ui/Spinner';
 export function VehicleDetailsPage() {
   const { vehicleId } = useParams();
   const navigate = useNavigate();
-  const { draft, hasPeriod, days, selectVehicle } = useBookingDraft();
+  const { isAuthenticated } = useAuth();
+  const { draft, hasPeriod, isReadyToSearch, days, selectVehicle } = useBookingDraft();
 
   const [vehicle, setVehicle] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -36,6 +39,7 @@ export function VehicleDetailsPage() {
   const [activePhoto, setActivePhoto] = useState(0);
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState(null);
+  const [authPromptOpen, setAuthPromptOpen] = useState(false);
 
   const load = useCallback(() => {
     const controller = new AbortController();
@@ -61,8 +65,31 @@ export function VehicleDetailsPage() {
 
   useEffect(() => load(), [load]);
 
+  function proceedToAuth(targetPath) {
+    setAuthPromptOpen(false);
+    if (vehicle && isReadyToSearch) {
+      selectVehicle(vehicle, null);
+    }
+    navigate(targetPath, {
+      state: {
+        from: isReadyToSearch ? '/confirm' : '/',
+        bookingVehicleName: vehicle?.name || null,
+      },
+    });
+  }
+
   async function handleBook() {
     if (!hasPeriod) {
+      navigate('/');
+      return;
+    }
+
+    if (!isAuthenticated) {
+      setAuthPromptOpen(true);
+      return;
+    }
+
+    if (!isReadyToSearch) {
       navigate('/');
       return;
     }
@@ -267,11 +294,20 @@ export function VehicleDetailsPage() {
               loadingLabel="Checking availability"
               onClick={handleBook}
             >
-              {hasPeriod ? 'Book this vehicle' : 'Choose dates'}
+              {hasPeriod ? 'Book Now' : 'Choose dates'}
             </Button>
           </Card>
         </div>
       </div>
+
+      <BookingAuthPromptModal
+        open={authPromptOpen}
+        vehicle={vehicle}
+        days={hasPeriod ? days : 0}
+        onClose={() => setAuthPromptOpen(false)}
+        onSignIn={() => proceedToAuth('/login')}
+        onCreateAccount={() => proceedToAuth('/register')}
+      />
     </>
   );
 }
