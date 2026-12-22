@@ -8,9 +8,6 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5175,
     strictPort: true,
-    allowedHosts: [
-      'maritime-jurisdiction-marion-jose.trycloudflare.com',
-    ],
   },
   build: {
     outDir: 'dist',
