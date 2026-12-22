@@ -11,7 +11,7 @@
  */
 export const COMPANY = {
   name: 'PP Track',
-  tagline: 'Travel Smart... Travel Safe...',
+  tagline: 'Smart Travel... Safe Travel...',
 
   addressLines: [
     '2/235/D, Melasothoorani West Street',

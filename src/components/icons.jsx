@@ -190,3 +190,21 @@ export const SparkIcon = (p) => (
     <path d="M18.6 16.2 19.4 18l1.8.8-1.8.8-.8 1.8-.8-1.8L16 18l1.8-.8Z" />
   </Icon>
 );
+
+export const ChevronLeftIcon = (p) => (
+  <Icon {...p}>
+    <path d="m14.5 6.5-5.5 5.5 5.5 5.5" />
+  </Icon>
+);
+
+export const ChevronRightIcon = (p) => (
+  <Icon {...p}>
+    <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />
+  </Icon>
+);
+
+export const ChevronsUpDownIcon = (p) => (
+  <Icon {...p}>
+    <path d="m8.2 9.4 3.8-3.8 3.8 3.8M8.2 14.6l3.8 3.8 3.8-3.8" />
+  </Icon>
+);

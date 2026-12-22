@@ -8,6 +8,7 @@ import {
   newSearchSession,
   resolveSuggestion,
   searchAddresses,
+  searchInstantLocations,
 } from '../../lib/places';
 import { readRecentPlaces } from '../../lib/recentPlaces';
 import { useAuth } from '../../auth/AuthContext';
@@ -123,10 +124,19 @@ export function LocationPicker({
     if (!open || !isSearchConfigured) return undefined;
 
     const trimmed = query.trim();
-    if (trimmed.length < 3) {
+    if (!trimmed) {
       setSuggestions([]);
       setSearching(false);
       setSearchError(null);
+      return undefined;
+    }
+
+    const instant = searchInstantLocations(trimmed, { mode: 'destination', limit: 25 });
+    setSuggestions(instant);
+    setSearchError(null);
+
+    if (trimmed.length < 2) {
+      setSearching(false);
       return undefined;
     }
 
@@ -135,23 +145,24 @@ export function LocationPicker({
     abortRef.current = controller;
 
     setSearching(true);
-    setSearchError(null);
 
     const timer = setTimeout(() => {
-      searchAddresses(trimmed, { signal: controller.signal })
+      searchAddresses(trimmed, { signal: controller.signal, mode: 'destination', limit: 25 })
         .then((results) => {
           if (controller.signal.aborted) return;
           setSuggestions(results);
         })
         .catch((error) => {
           if (controller.signal.aborted) return;
-          setSuggestions([]);
-          setSearchError(error.message || 'Address search is unavailable right now.');
+          if (instant.length === 0) {
+            setSuggestions([]);
+            setSearchError(error.message || 'Address search is unavailable right now.');
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) setSearching(false);
         });
-    }, 350);
+    }, 280);
 
     return () => {
       clearTimeout(timer);
@@ -222,9 +233,9 @@ export function LocationPicker({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Street, landmark or business name"
+              placeholder="City, town, street or landmark"
               autoComplete="off"
-              description="Type at least 3 characters."
+              description="Type any starting letter for instant suggestions across Tamil Nadu and India."
             />
 
             {searching ? (

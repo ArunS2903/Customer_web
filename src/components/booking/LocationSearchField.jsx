@@ -5,6 +5,7 @@ import {
   newSearchSession,
   resolveSuggestion,
   searchAddresses,
+  searchInstantLocations,
 } from '../../lib/places';
 import { readRecentPlaces, rememberPlace } from '../../lib/recentPlaces';
 import { api, unwrap } from '../../lib/api';
@@ -44,8 +45,9 @@ const LocationMapPicker = lazy(() =>
  * saved addresses, and recent places from this browser.
  */
 
-const DEBOUNCE_MS = 450;
-const MIN_QUERY = 3;
+const DEBOUNCE_MS = 280;
+const MIN_QUERY = 1;
+const REMOTE_MIN_QUERY = 2;
 
 export function LocationSearchField({
   id: providedId,
@@ -109,6 +111,15 @@ export function LocationSearchField({
     return () => controller.abort();
   }, [open, savedLoaded, isAuthenticated]);
 
+  const searchMode = tone === 'pickup' ? 'pickup' : 'destination';
+
+  // Instant synchronous matches from the curated catalog (0ms latency).
+  const instantResults = useMemo(() => {
+    const trimmed = query.trim();
+    if (!typing || trimmed.length < MIN_QUERY) return [];
+    return searchInstantLocations(trimmed, { mode: searchMode, limit: 25 });
+  }, [query, typing, searchMode]);
+
   /**
    * The options on offer, as one flat list so the arrow keys can walk it
    * without caring which section an option came from.
@@ -130,6 +141,7 @@ export function LocationSearchField({
           kind: 'suggestion',
           title: suggestion.title,
           subtitle: suggestion.subtitle,
+          region: suggestion.region,
           suggestion,
         })),
       ];
@@ -169,9 +181,8 @@ export function LocationSearchField({
     return list;
   }, [query, results, saved, recent]);
 
-  // Debounced search. Every run aborts the one before it, which keeps us
-  // inside the keyless provider's one-request-a-second fair use and stops an
-  // early reply landing after a later one.
+  // Real-time search: immediately paint local prefix matches, then enrich with
+  // remote results (Nominatim / Google Places) once 2+ characters are typed.
   useEffect(() => {
     const trimmed = query.trim();
     if (!typing || trimmed.length < MIN_QUERY) {
@@ -181,12 +192,20 @@ export function LocationSearchField({
       return undefined;
     }
 
-    const controller = new AbortController();
-    setLoading(true);
+    setResults(instantResults);
+    setActiveIndex(instantResults.length > 0 ? 1 : 0);
     setError(null);
 
+    if (trimmed.length < REMOTE_MIN_QUERY) {
+      setLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+
     const timer = setTimeout(() => {
-      searchAddresses(trimmed, { signal: controller.signal })
+      searchAddresses(trimmed, { signal: controller.signal, mode: searchMode, limit: 25 })
         .then((found) => {
           if (controller.signal.aborted) return;
           setResults(found);
@@ -194,8 +213,11 @@ export function LocationSearchField({
         })
         .catch((caught) => {
           if (controller.signal.aborted || caught?.name === 'AbortError') return;
-          setResults([]);
-          setError(caught?.message || 'Address search is unavailable right now.');
+          // Keep instant local results visible if the remote provider is unreachable.
+          if (instantResults.length === 0) {
+            setResults([]);
+            setError(caught?.message || 'Address search is unavailable right now.');
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
@@ -206,7 +228,7 @@ export function LocationSearchField({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, typing]);
+  }, [query, typing, searchMode, instantResults]);
 
   // Close on a click elsewhere. A list left open floats over the page.
   useEffect(() => {
@@ -313,7 +335,7 @@ export function LocationSearchField({
   }
 
   const displayValue = typing ? query : value ? shortAddress(value.address) : '';
-  const showAttribution = SEARCH_ATTRIBUTION && query.trim().length >= MIN_QUERY;
+  const showAttribution = SEARCH_ATTRIBUTION && query.trim().length >= REMOTE_MIN_QUERY;
 
   return (
     <>
@@ -382,7 +404,7 @@ export function LocationSearchField({
 
       {open ? (
         <div className="absolute left-0 right-0 top-full z-50 mt-2 min-w-[21rem] max-w-[calc(100vw_-_2rem)] overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200 dark:bg-night-surface dark:ring-night-border">
-          {loading ? (
+          {loading && results.length === 0 ? (
             <p className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">Searching…</p>
           ) : null}
 
@@ -419,8 +441,19 @@ export function LocationSearchField({
                 >
                   <OptionIcon kind={option.kind} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-ink dark:text-white">
-                      {option.title}
+                    <span className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-ink dark:text-white">
+                        {option.title}
+                      </span>
+                      {option.kind === 'suggestion' && searchMode === 'pickup' && option.region === 'ramanathapuram' ? (
+                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800">
+                          Ramnad
+                        </span>
+                      ) : option.kind === 'suggestion' && searchMode === 'destination' && (option.region === 'ramanathapuram' || option.region === 'tamil_nadu') ? (
+                        <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 dark:bg-brand-900/40 dark:text-brand-200 dark:ring-brand-800">
+                          TN
+                        </span>
+                      ) : null}
                     </span>
                     {option.subtitle ? (
                       <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
@@ -432,6 +465,12 @@ export function LocationSearchField({
               </li>
             ))}
           </ul>
+
+          {loading && results.length > 0 ? (
+            <p className="border-t border-slate-100 px-4 py-1.5 text-[11px] text-slate-400 dark:border-night-border dark:text-slate-500">
+              Checking more places…
+            </p>
+          ) : null}
 
           {showAttribution ? (
             <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400 dark:border-night-border dark:text-slate-500">

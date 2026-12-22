@@ -25,7 +25,38 @@
  * HTTP referrer.
  */
 
+import {
+  classifyRegion,
+  mergeAndRankSuggestions,
+  normalizeQuery,
+  searchLocalLocations,
+} from './indianLocations';
+import { isWithinRamanathapuramDistrict } from './serviceArea';
+
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+
+// Bounding boxes used to bias (NOT restrict) Nominatim results toward the right area.
+// Format: west,north,east,south
+const RAMANATHAPURAM_VIEWBOX = '78.2149108,9.947231,79.4611126,9.0874559';
+const TAMIL_NADU_VIEWBOX = '76.23,13.56,80.35,8.07';
+const RAMANATHAPURAM_CENTER = { lat: 9.3652354, lng: 78.8343193 };
+const TAMIL_NADU_CENTER = { lat: 11.1271, lng: 78.6569 };
+
+// Simple in-memory cache so re-typing / backspacing stays instant and respects Nominatim fair use.
+const remoteCache = new Map();
+const MAX_CACHE_ENTRIES = 60;
+
+function readCache(key) {
+  return remoteCache.get(key) || null;
+}
+
+function writeCache(key, value) {
+  if (remoteCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = remoteCache.keys().next().value;
+    remoteCache.delete(oldestKey);
+  }
+  remoteCache.set(key, value);
+}
 
 /**
  * Two providers, and which one is in use is decided by one thing: whether a
@@ -73,12 +104,18 @@ const PLACES_COUNTRY =
  * to resolve afterwards - the place is carried on the suggestion itself and
  * `resolveSuggestion` just hands it back.
  */
-async function searchAddressesOsm(query, { signal } = {}) {
+async function searchAddressesOsm(query, { signal, mode = 'destination' } = {}) {
+  const cacheKey = `osm:${mode}:${normalizeQuery(query)}`;
+  const cached = readCache(cacheKey);
+  if (cached) return cached;
+
   const params = new URLSearchParams({
     format: 'jsonv2',
     addressdetails: '1',
-    limit: '8',
+    limit: '15',
     q: query,
+    viewbox: mode === 'pickup' ? RAMANATHAPURAM_VIEWBOX : TAMIL_NADU_VIEWBOX,
+    bounded: '0',
   });
   if (PLACES_COUNTRY) params.set('countrycodes', PLACES_COUNTRY);
 
@@ -91,25 +128,54 @@ async function searchAddressesOsm(query, { signal } = {}) {
   const results = await response.json();
   if (!Array.isArray(results)) return [];
 
-  return results.map((result) => {
-    // `display_name` is "Name, Street, Town, District, State, PIN, Country".
-    // The first part names the place and the rest places it, which is the same
-    // split Google gives us as main_text / secondary_text.
-    const parts = String(result.display_name || '').split(',').map((part) => part.trim());
-    const latitude = Number(result.lat);
-    const longitude = Number(result.lon);
+  const mapped = results
+    .map((result) => {
+      // `display_name` is "Name, Street, Town, District, State, PIN, Country".
+      // The first part names the place and the rest places it, which is the same
+      // split Google gives us as main_text / secondary_text.
+      const parts = String(result.display_name || '').split(',').map((part) => part.trim());
+      const latitude = Number(result.lat);
+      const longitude = Number(result.lon);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
 
-    return {
-      placeId: `osm:${result.osm_type || 'n'}:${result.osm_id}`,
-      title: result.name || parts[0] || result.display_name,
-      subtitle: parts.slice(1).join(', '),
-      description: result.display_name,
-      // Carried through so `resolveSuggestion` needs no second request.
-      place: Number.isFinite(latitude) && Number.isFinite(longitude)
-        ? { address: result.display_name, latitude, longitude }
-        : null,
-    };
-  }).filter((suggestion) => suggestion.place);
+      const title = result.name || parts[0] || result.display_name;
+      const subtitle = parts.slice(1).join(', ');
+      const region = classifyRegion(
+        {
+          latitude,
+          longitude,
+          text: result.display_name,
+          addressDetails: result.address,
+        },
+        isWithinRamanathapuramDistrict
+      );
+
+      // Estimate prominence from Nominatim place_rank / type so cities outrank tiny hamlets.
+      const placeRank = Number(result.place_rank);
+      const priority = Number.isFinite(placeRank)
+        ? placeRank <= 12
+          ? 1
+          : placeRank <= 16
+            ? 2
+            : 3
+        : 3;
+
+      return {
+        placeId: `osm:${result.osm_type || 'n'}:${result.osm_id}`,
+        title,
+        subtitle,
+        description: result.display_name,
+        region,
+        priority,
+        aliases: [],
+        // Carried through so `resolveSuggestion` needs no second request.
+        place: { address: result.display_name, latitude, longitude },
+      };
+    })
+    .filter(Boolean);
+
+  writeCache(cacheKey, mapped);
+  return mapped;
 }
 
 // --- The browser's location -------------------------------------------------
@@ -215,37 +281,77 @@ export function newSearchSession() {
   sessionToken = null;
 }
 
-/** Address suggestions for a partial query. Returns [] below three characters. */
-export async function searchAddresses(query, { signal } = {}) {
+/**
+ * Instant synchronous prefix search against the curated catalog.
+ * Works from the very first typed character with zero network latency.
+ */
+export function searchInstantLocations(query, { mode = 'destination', limit = 25 } = {}) {
+  return searchLocalLocations(query, { mode, limit });
+}
+
+/**
+ * Address suggestions for a partial query (local catalog + remote provider).
+ *
+ *   - From (`mode: 'pickup'`): prioritizes Ramanathapuram District locations first,
+ *     then Tamil Nadu, then India.
+ *   - To (`mode: 'destination'`): prioritizes all of Tamil Nadu first, then India,
+ *     with NO restriction to Ramanathapuram District.
+ */
+export async function searchAddresses(query, { signal, mode = 'destination', limit = 25 } = {}) {
   const trimmed = String(query || '').trim();
-  if (trimmed.length < 3) return [];
+  if (!trimmed) return [];
 
-  if (searchProvider === 'osm') return searchAddressesOsm(trimmed, { signal });
+  const localResults = searchLocalLocations(trimmed, { mode, limit });
 
-  const maps = await loadMapsApi();
-  if (signal?.aborted) return [];
+  // Avoid hammering Nominatim/Google for single-character inputs; local catalog covers them instantly.
+  if (trimmed.length < 2) return localResults;
 
-  if (!sessionToken) sessionToken = new maps.places.AutocompleteSessionToken();
-  const service = new maps.places.AutocompleteService();
+  let remoteResults = [];
 
-  const predictions = await new Promise((resolve, reject) => {
-    service.getPlacePredictions(
-      { input: trimmed, sessionToken },
-      (results, status) => {
+  if (searchProvider === 'osm') {
+    remoteResults = await searchAddressesOsm(trimmed, { signal, mode });
+  } else {
+    const maps = await loadMapsApi();
+    if (signal?.aborted) return localResults;
+
+    if (!sessionToken) sessionToken = new maps.places.AutocompleteSessionToken();
+    const service = new maps.places.AutocompleteService();
+
+    const request = {
+      input: trimmed,
+      sessionToken,
+      componentRestrictions: { country: PLACES_COUNTRY || 'in' },
+      locationBias:
+        mode === 'pickup'
+          ? { center: RAMANATHAPURAM_CENTER, radius: 55000 }
+          : { center: TAMIL_NADU_CENTER, radius: 300000 },
+    };
+
+    const predictions = await new Promise((resolve, reject) => {
+      service.getPlacePredictions(request, (results, status) => {
         const { OK, ZERO_RESULTS } = maps.places.PlacesServiceStatus;
         if (status === OK) resolve(results || []);
         else if (status === ZERO_RESULTS) resolve([]);
         else reject(new Error('Address search is unavailable right now.'));
-      }
-    );
-  });
+      });
+    });
 
-  return predictions.map((prediction) => ({
-    placeId: prediction.place_id,
-    title: prediction.structured_formatting?.main_text || prediction.description,
-    subtitle: prediction.structured_formatting?.secondary_text || '',
-    description: prediction.description,
-  }));
+    remoteResults = predictions.map((prediction) => {
+      const title = prediction.structured_formatting?.main_text || prediction.description;
+      const subtitle = prediction.structured_formatting?.secondary_text || '';
+      return {
+        placeId: prediction.place_id,
+        title,
+        subtitle,
+        description: prediction.description,
+        region: classifyRegion({ text: prediction.description }, isWithinRamanathapuramDistrict),
+        priority: 2,
+        aliases: [],
+      };
+    });
+  }
+
+  return mergeAndRankSuggestions(trimmed, localResults, remoteResults, { mode, limit });
 }
 
 /**

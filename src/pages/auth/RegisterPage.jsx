@@ -6,7 +6,10 @@ import {
   normalizePhone,
   validateEmail,
   validateFullName,
+  validateNamePart,
   validateOtp,
+  validateConfirmPassword,
+  validatePassword,
   validatePhone,
 } from '../../lib/validators';
 import { useAuth } from '../../auth/AuthContext';
@@ -16,14 +19,15 @@ import { AuthLayout } from '../../components/layout/AuthLayout';
 import { OtpInput } from '../../components/OtpInput';
 import { Alert } from '../../components/ui/Feedback';
 import { Button } from '../../components/ui/Button';
-import { TextField } from '../../components/ui/Field';
+import { PasswordField, TextField } from '../../components/ui/Field';
 
 /**
  * Creating an account with mobile number and OTP verification.
  *
- * Step 1: Collect full name and mobile number, then send a `register` OTP.
+ * Step 1: Collect first and last name, mobile number, email and password, then
+ *         send a `register` OTP.
  * Step 2: Verify the OTP inline to obtain a one-use `verificationToken` and
- *         create the account immediately (no password needed).
+ *         create the account immediately.
  *
  * After registration, the user is signed in and redirected to `returnTo`
  * (e.g. `/confirm` to continue their booking).
@@ -42,11 +46,13 @@ export function RegisterPage() {
   const isReturningToBooking = returnTo === '/confirm';
 
   const [form, setForm] = useState({
-    fullName: '',
+    firstName: '',
+    lastName: '',
     phone: location.state?.phone || '',
     email: '',
+    password: '',
+    confirmPassword: '',
   });
-  const [needEmail, setNeedEmail] = useState(false);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [sendingCode, setSendingCode] = useState(false);
@@ -74,18 +80,30 @@ export function RegisterPage() {
 
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
-    setErrors((current) => ({ ...current, [field]: null }));
+    setErrors((current) => ({
+      ...current,
+      [field]: null,
+      ...(field === 'firstName' ? { lastName: null } : {}),
+      ...(field === 'password' ? { confirmPassword: null } : {}),
+    }));
     if (field === 'phone' && formError?.code === 'ACCOUNT_EXISTS') {
       setFormError(null);
     }
   }
 
   async function requestRegisterOtp() {
+    const fullName = `${form.firstName.trim()} ${form.lastName.trim()}`.trim();
     const next = {
-      fullName: validateFullName(form.fullName),
+      firstName: validateNamePart(form.firstName, 'first name'),
+      lastName: validateNamePart(form.lastName, 'last name'),
       phone: validatePhone(form.phone),
-      email: validateEmail(form.email, { optional: !needEmail }),
+      email: validateEmail(form.email),
+      password: validatePassword(form.password),
+      confirmPassword: validateConfirmPassword(form.confirmPassword, form.password),
     };
+    if (!next.firstName && !next.lastName) {
+      next.lastName = validateFullName(fullName);
+    }
     setErrors(next);
     if (Object.values(next).some(Boolean)) return;
 
@@ -96,7 +114,7 @@ export function RegisterPage() {
       const response = await api.post('/auth/send-otp', {
         phone: normalizePhone(form.phone),
         purpose: 'register',
-        ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
+        email: form.email.trim().toLowerCase(),
       });
       const fresh = unwrap(response);
 
@@ -108,13 +126,8 @@ export function RegisterPage() {
       setCodeError(null);
     } catch (caught) {
       const normalised = toApiError(caught);
-      if (normalised.code === 'OTP_NO_EMAIL_ON_ACCOUNT') {
-        setNeedEmail(true);
-        setErrors({ email: 'Enter an email address to receive your verification code.' });
-      } else {
-        setErrors(normalised.fields || {});
-        setFormError(normalised);
-      }
+      setErrors(normalised.fields || {});
+      setFormError(normalised);
 
       const retryAfter = Number(normalised.details?.retryAfterSeconds);
       if (Number.isFinite(retryAfter) && retryAfter > 0) setResendIn(retryAfter);
@@ -150,9 +163,11 @@ export function RegisterPage() {
       }
 
       const created = await api.post('/auth/register', {
-        fullName: form.fullName.trim(),
+        fullName: `${form.firstName.trim()} ${form.lastName.trim()}`.trim(),
         phone: normalizePhone(form.phone),
-        ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
+        email: form.email.trim().toLowerCase(),
+        password: form.password,
+        confirmPassword: form.confirmPassword,
         verificationToken: token,
         platform: 'web',
       });
@@ -237,22 +252,36 @@ export function RegisterPage() {
             {formError.message}
           </Alert>
         ) : null}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <TextField
+            label="First name"
+            value={form.firstName}
+            onChange={(event) => update('firstName', event.target.value)}
+            error={errors.firstName}
+            autoComplete="given-name"
+            autoCapitalize="words"
+            placeholder="First name"
+            disabled={Boolean(challenge)}
+          />
 
-        <TextField
-          label="Full name"
-          value={form.fullName}
-          onChange={(event) => update('fullName', event.target.value)}
-          error={errors.fullName}
-          autoComplete="name"
-          autoCapitalize="words"
-          placeholder="Your full name"
-          disabled={Boolean(challenge)}
-        />
+          <TextField
+            label="Last name"
+            value={form.lastName}
+            onChange={(event) => update('lastName', event.target.value)}
+            error={errors.lastName}
+            autoComplete="family-name"
+            autoCapitalize="words"
+            placeholder="Last name"
+            disabled={Boolean(challenge)}
+          />
+        </div>
 
         <TextField
           label="Mobile number"
           value={form.phone}
-          onChange={(event) => update('phone', event.target.value)}
+           onChange={(event) =>
+            update('phone', event.target.value.replace(/\D/g, '').slice(0, 10))
+          }
           error={errors.phone}
           autoComplete="tel"
           inputMode="tel"
@@ -265,19 +294,36 @@ export function RegisterPage() {
           disabled={Boolean(challenge)}
         />
 
-        {needEmail ? (
-          <TextField
-            label="Email address"
-            type="email"
-            value={form.email}
-            onChange={(event) => update('email', event.target.value)}
-            error={errors.email}
-            autoComplete="email"
-            inputMode="email"
-            description="Your verification code will be sent to this email address."
-            disabled={Boolean(challenge)}
-          />
-        ) : null}
+        <TextField
+          label="Email address"
+          type="email"
+          value={form.email}
+          onChange={(event) => update('email', event.target.value)}
+          error={errors.email}
+          autoComplete="email"
+          inputMode="email"
+          description="Your verification code will be sent to this email address."
+          disabled={Boolean(challenge)}
+        />
+
+        <PasswordField
+          label="Password"
+          value={form.password}
+          onChange={(event) => update('password', event.target.value)}
+          error={errors.password}
+          autoComplete="new-password"
+          description="Use at least 8 characters, including a letter and a number."
+          disabled={Boolean(challenge)}
+        />
+
+        <PasswordField
+          label="Confirm password"
+          value={form.confirmPassword}
+          onChange={(event) => update('confirmPassword', event.target.value)}
+          error={errors.confirmPassword}
+          autoComplete="new-password"
+          disabled={Boolean(challenge)}
+        />
 
         {!challenge ? (
           <Button

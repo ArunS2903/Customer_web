@@ -1,29 +1,15 @@
 import { useId } from 'react';
-import { SERVICE_MODES } from '../../lib/constants';
 import { Container } from '../layout/Container';
-import { CarIcon, ClockIcon, PinIcon, PlaneIcon, ShieldCheckIcon, StopwatchIcon, SupportIcon, VanIcon } from '../icons';
+import { ShieldCheckIcon, StopwatchIcon, SupportIcon } from '../icons';
 
 /**
- * The hero: the service tabs, the promise, and the three things a first-time
- * visitor wants to know before they will type an address.
- *
- * The service tabs are the *same state* as the ones on the search bar below,
- * not a second control that happens to look alike - two tab strips on one
- * screen that disagree with each other is the fastest way to lose someone's
- * trust in a booking form. `serviceMode` is owned by the page and passed to
- * both.
+ * The hero promise and the three things a first-time visitor wants to know
+ * before they type an address.
  *
  * The scrim over the artwork is what makes the headline legible, and it has to
  * be heavier on a phone: there the text sits *over* the vehicles rather than
  * beside them, because there is no room for two columns.
  */
-
-const MODE_ICONS = {
-  'ride-now': CarIcon,
-  hourly: ClockIcon,
-  outstation: PinIcon,
-  tempo: VanIcon,
-};
 
 const PROMISES = [
   { Icon: ShieldCheckIcon, title: 'Verified', subtitle: 'Drivers', tone: 'text-emerald-600' },
@@ -31,7 +17,7 @@ const PROMISES = [
   { Icon: SupportIcon, title: '24/7', subtitle: 'Support', tone: 'text-brand-600' },
 ];
 
-export function HomeHero({ serviceMode, onServiceMode }) {
+export function HomeHero() {
   return (
     <section className="relative isolate overflow-hidden pb-24 sm:pb-32 lg:pb-36">
       <img
@@ -57,45 +43,6 @@ export function HomeHero({ serviceMode, onServiceMode }) {
       />
 
       <Container className="relative pt-5 sm:pt-5">
-        {/* The service tabs, floating on the sky on tablet/desktop; on phones the
-            search card right below already shows all modes without clipping. */}
-        <div className="hidden justify-center sm:flex">
-          <div
-            role="group"
-            aria-label="Service type"
-            className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-white/95 p-1.5 shadow-lg ring-1 ring-white/70 backdrop-blur dark:bg-night-surface/95 dark:ring-night-border"
-          >
-            {SERVICE_MODES.map((mode) => {
-              const ModeIcon = MODE_ICONS[mode.value] || CarIcon;
-              const isSelected = mode.value === serviceMode;
-
-              return (
-                <button
-                  key={mode.value}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => onServiceMode(mode.value)}
-                  className={[
-                    'tap-target flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition sm:px-5',
-                    isSelected
-                      ? 'bg-brand-50 text-brand-700 dark:bg-brand-900/50 dark:text-brand-200'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-ink dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white',
-                  ].join(' ')}
-                >
-                  <ModeIcon
-                    className={`h-5 w-5 ${
-                      isSelected
-                        ? 'text-brand-600 dark:text-brand-300'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  />
-                  <span className="whitespace-nowrap">{mode.longLabel}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         {/* The promise. One column on a phone, half the width on a desktop. */}
         <div className="mt-1 max-w-xl sm:mt-14 lg:mt-16">
           <h1 className="text-[2rem] font-extrabold leading-[1.08] tracking-tight text-ink dark:text-white sm:text-[2.625rem] lg:text-[3.25rem]">

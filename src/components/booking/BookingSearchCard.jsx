@@ -10,12 +10,14 @@ import {
   toTimeInputValue,
   useBookingDraft,
 } from '../../booking/BookingDraftContext';
-import { HIRE_LIMITS, SERVICE_MODES } from '../../lib/constants';
+import { HIRE_LIMITS } from '../../lib/constants';
 import { formatDays } from '../../lib/format';
 import { isWithinRamanathapuramDistrict } from '../../lib/serviceArea';
 import { Alert } from '../ui/Feedback';
-import { CalendarIcon, ClockIcon, SearchIcon, SwapIcon, UsersIcon } from '../icons';
+import { SearchIcon, SwapIcon } from '../icons';
+import { DatePickerField } from './DatePickerField';
 import { LocationSearchField } from './LocationSearchField';
+import { TimePickerField } from './TimePickerField';
 
 /**
  * Step 1 of the booking flow - the web counterpart of the app's home
@@ -27,14 +29,8 @@ import { LocationSearchField } from './LocationSearchField';
  * "Pickup Date / Pickup Time" pair therefore becomes "Pickup date / Return date
  * / Pickup time", in the same row and the same style.
  *
- * `serviceMode` is controlled by the page so that this bar and the hero's tabs
- * are one control in two places. Passing neither prop leaves it uncontrolled,
- * which is what any other page embedding the bar would want.
- *
- * Passengers is the one filter here that does something: it is carried to the
- * fleet page as a minimum seat count, because a customer who says "6 of us"
- * should not be shown a hatchback. Every other service mode is presentation
- * only, exactly as in the app - nothing about the mode is sent to the server.
+ * Passengers are carried to the fleet page as a minimum seat count, because a
+ * customer who says "6 of us" should not be shown a hatchback.
  *
  * Dates are validated here against the limits the server enforces, so the
  * message lands on the field that is wrong instead of arriving as a generic
@@ -46,16 +42,10 @@ const PASSENGER_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 17];
 export function BookingSearchCard({
   maxDays = HIRE_LIMITS.MAX_DAYS,
   maxAdvanceDays = HIRE_LIMITS.MAX_ADVANCE_DAYS,
-  serviceMode: controlledMode,
-  onServiceMode,
   className = '',
 }) {
   const navigate = useNavigate();
   const { draft, setPickup, setDestination, swapEnds, setPeriod, endsAreSame } = useBookingDraft();
-
-  const [uncontrolledMode, setUncontrolledMode] = useState(SERVICE_MODES[0].value);
-  const serviceMode = controlledMode ?? uncontrolledMode;
-  const setServiceMode = onServiceMode ?? setUncontrolledMode;
 
   const [passengers, setPassengers] = useState(1);
   const [errors, setErrors] = useState({});
@@ -196,11 +186,7 @@ export function BookingSearchCard({
     event.preventDefault();
     if (!validate()) return;
 
-    // The mode's vehicle class and the seat count are the only two things on
-    // this bar the fleet page can act on; both are optional there.
-    const mode = SERVICE_MODES.find((entry) => entry.value === serviceMode);
     const params = new URLSearchParams();
-    if (mode?.category) params.set('category', mode.category);
     if (passengers > 1) params.set('seats', String(passengers));
 
     const query = params.toString();
@@ -217,48 +203,19 @@ export function BookingSearchCard({
         // No `overflow-hidden`: the suggestion lists drop out of the bar.
         className={`rounded-2xl bg-white shadow-xl shadow-ink/10 ring-1 ring-slate-200/80 dark:bg-night-surface dark:shadow-black/40 dark:ring-night-border ${className}`}
       >
-        {/* The service tabs, repeating the hero's choice where the eye already is */}
-        <div className="border-b border-slate-100 p-2 dark:border-night-border xl:flex xl:items-center xl:justify-between xl:gap-3">
-          <div
-            role="group"
-            aria-label="Service type"
-            className="flex flex-wrap justify-center gap-1.5 sm:grid sm:grid-cols-3 lg:grid-cols-5 xl:flex xl:flex-wrap xl:justify-start"
-          >
-            {SERVICE_MODES.map((mode) => {
-              const isSelected = mode.value === serviceMode;
-              return (
-                <button
-                  key={mode.value}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setServiceMode(mode.value)}
-                  className={[
-                    'tap-target rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-3.5 sm:py-2.5 sm:text-sm',
-                    isSelected
-                      ? 'bg-cta-gradient text-white shadow-sm shadow-brand-600/30'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                  ].join(' ')}
-                >
-                  {mode.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="hidden xl:flex xl:items-center xl:gap-2 xl:pr-1">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Quick pickup:</span>
-            <QuickDateButtons
-              isTodaySelected={isTodaySelected}
-              isTomorrowSelected={isTomorrowSelected}
-              onSelectToday={() => handleStartDate(todayValue)}
-              onSelectTomorrow={() => handleStartDate(tomorrowValue)}
-              compact
-            />
-          </div>
+        <div className="hidden border-b border-slate-100 p-2 dark:border-night-border xl:flex xl:items-center xl:justify-end xl:gap-2">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Quick pickup:</span>
+          <QuickDateButtons
+            isTodaySelected={isTodaySelected}
+            isTomorrowSelected={isTomorrowSelected}
+            onSelectToday={() => handleStartDate(todayValue)}
+            onSelectTomorrow={() => handleStartDate(tomorrowValue)}
+            compact
+          />
         </div>
 
         {/* The fields: one row on a desktop, structured compact cards on a phone */}
-        <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2 sm:gap-2 xl:grid-cols-[minmax(0,1.45fr)_auto_minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.95fr)_auto] xl:items-stretch xl:gap-1 xl:p-2">
+        <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2 sm:gap-2 xl:grid-cols-[minmax(0,1.3fr)_auto_minmax(0,1.3fr)_minmax(0,1.18fr)_minmax(0,1.18fr)_minmax(0,0.98fr)_auto] xl:items-stretch xl:gap-1 xl:p-2">
           <div className="relative flex flex-col divide-y divide-slate-200/80 rounded-xl bg-slate-50/80 dark:divide-night-border dark:bg-night-alt/50 sm:col-span-2 xl:contents xl:divide-y-0 xl:bg-transparent dark:xl:bg-transparent">
             <LocationSearchField
               id="search-pickup"
@@ -314,66 +271,47 @@ export function BookingSearchCard({
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:col-span-2 xl:contents">
-            <FieldCell
-              htmlFor="pickup-date"
+            <DatePickerField
+              id="pickup-date"
               label="Pickup Date"
-              Icon={CalendarIcon}
+              value={startDate}
+              min={todayValue}
+              max={maxDateValue}
+              onChange={handleStartDate}
               invalid={Boolean(errors.startAt)}
+              describedBy={errors.startAt ? 'search-errors' : undefined}
               divided
               hideIconOnMobile
-            >
-              <input
-                id="pickup-date"
-                type="date"
-                value={startDate}
-                min={todayValue}
-                max={maxDateValue}
-                onChange={(event) => handleStartDate(event.target.value)}
-                aria-invalid={errors.startAt ? true : undefined}
-                aria-describedby={errors.startAt ? 'search-errors' : undefined}
-                className={controlClasses}
-              />
-            </FieldCell>
+              align="left"
+            />
 
-            <FieldCell
-              htmlFor="return-date"
+            <DatePickerField
+              id="return-date"
               label="Return Date"
-              Icon={CalendarIcon}
+              value={returnDate}
+              min={startDate || todayValue}
+              max={maxDateValue}
+              disabled={!startDate}
+              onChange={handleReturnDate}
               invalid={Boolean(errors.endAt)}
+              describedBy={errors.endAt ? 'search-errors' : undefined}
               divided
               hideIconOnMobile
-            >
-              <input
-                id="return-date"
-                type="date"
-                value={returnDate}
-                min={startDate || todayValue}
-                max={maxDateValue}
-                disabled={!startDate}
-                onChange={(event) => handleReturnDate(event.target.value)}
-                aria-invalid={errors.endAt ? true : undefined}
-                aria-describedby={errors.endAt ? 'search-errors' : undefined}
-                className={controlClasses}
-              />
-            </FieldCell>
+              align="right"
+            />
           </div>
 
-          <FieldCell
-            htmlFor="pickup-time"
+          <TimePickerField
+            id="pickup-time"
             label="Pickup Time"
-            Icon={ClockIcon}
+            value={startTime}
+            disabled={!startDate}
+            onChange={handleTime}
+            invalid={Boolean(errors.startAt)}
+            describedBy={errors.startAt ? 'search-errors' : undefined}
             divided
             className="sm:col-span-2 xl:col-span-1"
-          >
-            <input
-              id="pickup-time"
-              type="time"
-              value={startTime}
-              disabled={!startDate}
-              onChange={(event) => handleTime(event.target.value)}
-              className={controlClasses}
-            />
-          </FieldCell>
+          />
 
           <div className="flex items-center pt-0.5 sm:col-span-2 xl:col-span-1 xl:pl-2 xl:pt-0">
             <button
@@ -413,25 +351,6 @@ export function BookingSearchCard({
   );
 }
 
-/**
- * Borderless by design: the bar is one surface, and a box drawn around every
- * field inside it turns a clean row into a wall of rectangles. The cells are
- * told apart by a hairline on a wide screen and by stacking on a narrow one.
- */
-const controlClasses =
-  'w-full border-0 bg-transparent p-0 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-0 disabled:text-slate-400 dark:text-white dark:disabled:text-slate-500';
-
-function cellClasses({ invalid, divided, className = '' }) {
-  return [
-    'relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition',
-    divided ? 'xl:border-l xl:border-slate-200/80 dark:xl:border-night-border' : '',
-    invalid
-      ? 'bg-red-50 ring-1 ring-inset ring-red-300 dark:bg-red-950/30 dark:ring-red-800'
-      : 'bg-slate-50/80 dark:bg-night-alt/50 xl:bg-transparent dark:xl:bg-transparent',
-    className,
-  ].join(' ');
-}
-
 function QuickDateButtons({
   isTodaySelected,
   isTomorrowSelected,
@@ -467,36 +386,6 @@ function QuickDateButtons({
           {option.label}
         </button>
       ))}
-    </div>
-  );
-}
-
-function FieldCell({
-  htmlFor,
-  label,
-  Icon,
-  invalid,
-  divided,
-  hideIconOnMobile = false,
-  className = '',
-  children,
-}) {
-  return (
-    <div className={cellClasses({ invalid, divided, className })}>
-      <Icon
-        className={`h-5 w-5 shrink-0 text-brand-600 dark:text-brand-300 ${
-          hideIconOnMobile ? 'hidden sm:block' : ''
-        }`}
-      />
-      <span className="min-w-0 flex-1">
-        <label
-          htmlFor={htmlFor}
-          className="block cursor-pointer text-xs font-medium text-slate-500 dark:text-slate-400"
-        >
-          {label}
-        </label>
-        {children}
-      </span>
     </div>
   );
 }

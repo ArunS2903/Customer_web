@@ -346,16 +346,3 @@ export const CANCELLATION_REASONS = [
   'Other',
 ];
 
-/**
- * The service modes the app's home card offers.
- *
- * They are presentation only, exactly as in the app: every one of them
- * creates the same vehicle hire, and nothing about the mode is sent to the
- * server. They are kept because a customer who has used the app looks for
- * them.
- */
-export const SERVICE_MODES = [
-  { value: 'ride-now', label: 'Ride Now', longLabel: 'Ride Now' },
-  { value: 'hourly', label: 'Hourly', longLabel: 'Hourly Rental' },
-  { value: 'tempo', label: 'Tempo', longLabel: 'Tempo Traveller', category: 'tempo' },
-];

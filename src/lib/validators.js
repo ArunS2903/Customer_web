@@ -11,6 +11,16 @@ const DIGITS_ONLY = /\D/g;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const NAME_PATTERN = /^[\p{L}\p{M}\s.'-]+$/u;
 
+export function validateNamePart(value, label) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return `Enter your ${label}.`;
+  if (trimmed.length > 80) return 'Please use 80 characters or fewer.';
+  if (!NAME_PATTERN.test(trimmed)) {
+    return 'Use letters, spaces, apostrophes and hyphens only.';
+  }
+  return null;
+}
+
 export function validateFullName(value) {
   const trimmed = String(value || '').trim();
   if (!trimmed) return 'Enter your full name.';

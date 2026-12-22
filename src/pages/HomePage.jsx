@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { HIRE_LIMITS, SERVICE_MODES } from '../lib/constants';
+import { HIRE_LIMITS } from '../lib/constants';
 import { useAuth } from '../auth/AuthContext';
 import { useServerConfig } from '../config/ServerConfigContext';
 import { BookingSearchCard } from '../components/booking/BookingSearchCard';
@@ -32,10 +32,6 @@ import { Alert } from '../components/ui/Feedback';
  *      opened the site at all;
  *   4. the classes, the trip types and the fleet, for browsing.
  *
- * `serviceMode` lives here rather than in either control that shows it: the
- * hero's tabs and the search bar's tabs are one choice rendered twice, and two
- * tab strips on one screen that disagree would be a bug a customer could see.
- *
  * The hire limits come from `GET /public/app-config` so the date pickers
  * enforce what this deployment allows, falling back to the local table if that
  * call fails - a config request that times out must not stop somebody booking
@@ -45,20 +41,17 @@ export function HomePage() {
   const { isAuthenticated } = useAuth();
   const { hireMaxDays, hireMaxAdvanceDays } = useServerConfig();
 
-  const [serviceMode, setServiceMode] = useState(SERVICE_MODES[0].value);
   const [helpOpen, setHelpOpen] = useState(false);
 
   return (
     <>
-      <HomeHero serviceMode={serviceMode} onServiceMode={setServiceMode} />
+      <HomeHero />
 
       {/* The search bar rides up over the hero, as in the reference. */}
       <Container className="relative z-10 -mt-16 sm:-mt-28 lg:-mt-32">
         <BookingSearchCard
           maxDays={hireMaxDays || HIRE_LIMITS.MAX_DAYS}
           maxAdvanceDays={hireMaxAdvanceDays || HIRE_LIMITS.MAX_ADVANCE_DAYS}
-          serviceMode={serviceMode}
-          onServiceMode={setServiceMode}
         />
 
         <ActiveBookingCard className="mt-4" />

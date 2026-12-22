@@ -29,6 +29,12 @@ export function Modal({ open, onClose, title, description, children, footer, lab
 
     function onKeyDown(event) {
       if (event.key === 'Escape') {
+        if (
+          event.target?.getAttribute?.('role') === 'combobox' &&
+          event.target?.getAttribute?.('aria-expanded') === 'true'
+        ) {
+          return;
+        }
         event.stopPropagation();
         onClose();
         return;
