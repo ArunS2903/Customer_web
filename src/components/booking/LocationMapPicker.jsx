@@ -147,6 +147,15 @@ export function LocationMapPicker({
           ? 'Pickup must be within Ramanathapuram district. Move the map under the pin.'
           : 'Move the map until the pin marks the right spot.'
       }
+      footer={
+        <Button
+          fullWidth
+          disabled={geocoding || !pickupIsInsideDistrict}
+          onClick={handleSelect}
+        >
+          Use this location
+        </Button>
+      }
     >
       <div className="space-y-3">
         <div className="relative h-[55vh] min-h-72 overflow-hidden rounded-xl ring-1 ring-slate-200 dark:ring-night-border">
@@ -195,9 +204,15 @@ export function LocationMapPicker({
               Looking up this address...
             </p>
           ) : (
-            <p className="text-sm font-medium text-ink dark:text-white">
+            <button
+              type="button"
+              disabled={!pickupIsInsideDistrict}
+              onClick={handleSelect}
+              className="tap-target w-full rounded-lg p-2 text-left text-sm font-medium text-ink transition hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed dark:text-white dark:hover:bg-slate-800"
+              aria-label={`Use this location: ${address || `Pinned location (${center[0].toFixed(5)}, ${center[1].toFixed(5)})`}`}
+            >
               {address || `Pinned location (${center[0].toFixed(5)}, ${center[1].toFixed(5)})`}
-            </p>
+            </button>
           )}
         </div>
 
@@ -213,9 +228,6 @@ export function LocationMapPicker({
           </Alert>
         ) : null}
 
-        <Button fullWidth disabled={geocoding || !pickupIsInsideDistrict} onClick={handleSelect}>
-          Use this location
-        </Button>
       </div>
     </Modal>
   );

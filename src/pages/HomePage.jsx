@@ -13,7 +13,6 @@ import { SectionHeading } from '../components/home/SectionHeading';
 import { TrustBar } from '../components/home/TrustBar';
 import { Container } from '../components/layout/Container';
 import { HelpSheet } from '../components/HelpSheet';
-import { OnboardingSheet, useOnboarding } from '../components/OnboardingSheet';
 import { Alert } from '../components/ui/Feedback';
 
 /**
@@ -48,7 +47,6 @@ export function HomePage() {
 
   const [serviceMode, setServiceMode] = useState(SERVICE_MODES[0].value);
   const [helpOpen, setHelpOpen] = useState(false);
-  const onboarding = useOnboarding();
 
   return (
     <>
@@ -141,7 +139,6 @@ export function HomePage() {
       </Container>
 
       <HelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <OnboardingSheet open={onboarding.open} onClose={onboarding.close} />
     </>
   );
 }
