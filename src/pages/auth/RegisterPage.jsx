@@ -56,6 +56,7 @@ export function RegisterPage() {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState(null);
   const [sendingCode, setSendingCode] = useState(false);
+  const [otpMethod, setOtpMethod] = useState('whatsapp');
 
   // --- Step 2: OTP verification --------------------------------------------
   const [challenge, setChallenge] = useState(null);
@@ -115,6 +116,7 @@ export function RegisterPage() {
         phone: normalizePhone(form.phone),
         purpose: 'register',
         email: form.email.trim().toLowerCase(),
+        deliveryChannel: otpMethod,
       });
       const fresh = unwrap(response);
 
@@ -279,7 +281,7 @@ export function RegisterPage() {
         <TextField
           label="Mobile number"
           value={form.phone}
-           onChange={(event) =>
+          onChange={(event) =>
             update('phone', event.target.value.replace(/\D/g, '').slice(0, 10))
           }
           error={errors.phone}
@@ -289,7 +291,9 @@ export function RegisterPage() {
           description={
             challenge
               ? undefined
-              : 'We will send a one-time verification code and your driver details to this number.'
+              : otpMethod === 'whatsapp'
+                ? 'Your one-time verification code and driver details will be sent to this number.'
+                : 'Your one-time verification code will be sent to your email address.'
           }
           disabled={Boolean(challenge)}
         />
@@ -302,7 +306,13 @@ export function RegisterPage() {
           error={errors.email}
           autoComplete="email"
           inputMode="email"
-          description="Your verification code will be sent to this email address."
+          description={
+            challenge
+              ? undefined
+              : otpMethod === 'email'
+                ? 'Your one-time verification code will be sent to this email address.'
+                : 'Your account email address.'
+          }
           disabled={Boolean(challenge)}
         />
 
@@ -326,18 +336,51 @@ export function RegisterPage() {
         />
 
         {!challenge ? (
-          <Button
-            type="submit"
-            variant="cta"
-            size="lg"
-            fullWidth
-            loading={sendingCode}
-            loadingLabel="Sending OTP"
-          >
-            Send OTP
-          </Button>
+          <>
+            <div
+              className="inline-flex w-full rounded-lg bg-slate-100 p-1 dark:bg-slate-800"
+              role="group"
+              aria-label="OTP delivery method"
+            >
+              {[
+                { value: 'email', label: 'Email OTP' },
+                { value: 'whatsapp', label: 'WhatsApp OTP' },
+              ].map((option) => {
+                const isActive = option.value === otpMethod;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setOtpMethod(option.value)}
+                    className={[
+                      'tap-target flex-1 rounded-md px-3 py-2 text-sm font-semibold transition',
+                      isActive
+                        ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-700 dark:text-white'
+                        : 'text-slate-500 hover:text-ink dark:text-slate-400 dark:hover:text-slate-100',
+                    ].join(' ')}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              type="submit"
+              variant="cta"
+              size="lg"
+              fullWidth
+              loading={sendingCode}
+              loadingLabel="Sending OTP"
+            >
+              Send OTP
+            </Button>
+          </>
         ) : (
           <div className="animate-fade-in space-y-4 rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
+            <p className="text-sm font-medium text-ink dark:text-slate-100">
+              Selected method: {otpMethod === 'email' ? 'Email OTP' : 'WhatsApp OTP'}
+            </p>
             <p className="text-sm text-slate-600 dark:text-slate-400">
               {challenge.deliveredTo && challenge.deliveryChannel
                 ? `We ${

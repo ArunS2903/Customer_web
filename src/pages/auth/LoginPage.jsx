@@ -6,6 +6,7 @@ import {
   looksLikeEmail,
   normalizePhone,
   validateIdentifier,
+  validateEmail,
   validateOtp,
   validatePasswordPresent,
   validatePhone,
@@ -44,6 +45,7 @@ export function LoginPage() {
   const prefilledPhone = location.state?.phone || '';
 
   const [mode, setMode] = useState('code');
+  const [otpMethod, setOtpMethod] = useState('whatsapp');
   const [identifier, setIdentifier] = useState(prefilledPhone);
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
@@ -120,7 +122,8 @@ export function LoginPage() {
 
   /** Step 1 of Mobile + OTP login: request an OTP. */
   async function handleSendCode() {
-    const problem = validatePhone(identifier);
+    const problem =
+      otpMethod === 'email' ? validateEmail(identifier) : validatePhone(identifier);
     if (problem) {
       setErrors({ identifier: problem });
       return;
@@ -132,8 +135,11 @@ export function LoginPage() {
 
     try {
       const response = await api.post('/auth/send-otp', {
-        phone: normalizePhone(identifier),
+        ...(otpMethod === 'email'
+          ? { email: identifier.trim().toLowerCase() }
+          : { phone: normalizePhone(identifier) }),
         purpose: 'login',
+        deliveryChannel: otpMethod,
       });
       const fresh = unwrap(response);
 
@@ -168,7 +174,7 @@ export function LoginPage() {
 
     try {
       const response = await api.post('/auth/verify-otp', {
-        phone: normalizePhone(identifier),
+        ...identifierBody(identifier),
         purpose: 'login',
         otp: submitted.trim(),
         platform: 'web',
@@ -205,7 +211,7 @@ export function LoginPage() {
   return (
     <AuthLayout
       title="Sign in"
-      subtitle="Enter your mobile number to receive a one-time verification code."
+      subtitle="Choose where to receive your one-time verification code."
       footer={
         <p>
           New here?{' '}
@@ -236,7 +242,7 @@ export function LoginPage() {
         role="tablist"
       >
         {[
-          { value: 'code', label: 'Mobile & OTP' },
+          { value: 'code', label: 'OTP' },
           { value: 'password', label: 'Password' },
         ].map((option) => {
           const isActive = option.value === mode;
@@ -282,8 +288,50 @@ export function LoginPage() {
           </Alert>
         ) : null}
 
+        {mode === 'code' && !challenge ? (
+          <div
+            className="mb-1 inline-flex w-full rounded-lg bg-slate-100 p-1 dark:bg-slate-800"
+            role="group"
+            aria-label="OTP delivery method"
+          >
+            {[
+              { value: 'email', label: 'Email OTP' },
+              { value: 'whatsapp', label: 'WhatsApp OTP' },
+            ].map((option) => {
+              const isActive = option.value === otpMethod;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    setOtpMethod(option.value);
+                    setIdentifier('');
+                    setErrors({});
+                    setFormError(null);
+                  }}
+                  className={[
+                    'tap-target flex-1 rounded-md px-3 py-2 text-sm font-semibold transition',
+                    isActive
+                      ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-700 dark:text-white'
+                      : 'text-slate-500 hover:text-ink dark:text-slate-400 dark:hover:text-slate-100',
+                  ].join(' ')}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         <TextField
-          label={mode === 'code' ? 'Mobile number' : 'Mobile number or email'}
+          label={
+            mode === 'code'
+              ? otpMethod === 'email'
+                ? 'Email address'
+                : 'Mobile number'
+              : 'Mobile number or email'
+          }
           value={identifier}
           onChange={(event) => {
             setIdentifier(event.target.value);
@@ -291,9 +339,21 @@ export function LoginPage() {
             if (formError?.code === 'ACCOUNT_NOT_FOUND') setFormError(null);
           }}
           error={errors.identifier || errors.phone || errors.email}
-          autoComplete={mode === 'code' ? 'tel' : 'username'}
-          inputMode={mode === 'code' ? 'tel' : looksLikeEmail(identifier) ? 'email' : 'tel'}
-          placeholder="98765 43210"
+          autoComplete={
+            mode === 'code' ? (otpMethod === 'email' ? 'email' : 'tel') : 'username'
+          }
+          inputMode={
+            mode === 'code'
+              ? otpMethod === 'email'
+                ? 'email'
+                : 'tel'
+              : looksLikeEmail(identifier)
+                ? 'email'
+                : 'tel'
+          }
+          placeholder={
+            mode === 'code' && otpMethod === 'email' ? 'you@example.com' : '98765 43210'
+          }
           disabled={mode === 'code' && Boolean(challenge)}
         />
 
@@ -334,7 +394,8 @@ export function LoginPage() {
             {!challenge ? (
               <>
                 <p className="text-sm leading-6 text-slate-600 dark:text-slate-400">
-                  We will send a {codeLength}-digit verification code to your mobile number.
+                  We will send a {codeLength}-digit verification code to your registered{' '}
+                  {otpMethod === 'email' ? 'email address' : 'WhatsApp number'}.
                 </p>
                 <Button
                   type="submit"
@@ -349,6 +410,9 @@ export function LoginPage() {
               </>
             ) : (
               <div className="animate-fade-in space-y-4 rounded-lg bg-slate-50 p-4 dark:bg-slate-800/60">
+                <p className="text-sm font-medium text-ink dark:text-slate-100">
+                  Selected method: {otpMethod === 'email' ? 'Email OTP' : 'WhatsApp OTP'}
+                </p>
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                   {challenge.deliveredTo && challenge.deliveryChannel
                     ? `We ${

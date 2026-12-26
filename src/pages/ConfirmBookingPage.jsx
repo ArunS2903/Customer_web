@@ -147,6 +147,7 @@ export function ConfirmBookingPage() {
         pickup: toPlacePayload(draft.pickup),
         destination: toPlacePayload(draft.destination),
         paymentMethod: draft.paymentMethod,
+        source: 'customer_web',
         idempotencyKey: draft.idempotencyKey,
         ...(draft.specialInstructions?.trim()
           ? { specialInstructions: draft.specialInstructions.trim() }

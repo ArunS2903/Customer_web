@@ -19,8 +19,8 @@ const ALERT_TONES = {
   },
   info: {
     wrapper:
-      'bg-brand-50 text-brand-900 ring-brand-200 dark:bg-brand-950/50 dark:text-brand-100 dark:ring-brand-900',
-    icon: 'text-brand-600 dark:text-brand-300',
+      'bg-brand-50 text-brand-900 ring-brand-200 dark:bg-brand-950/50 dark:ring-brand-900',
+    icon: 'text-brand-600',
   },
 };
 
