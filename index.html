@@ -1,18 +1,77 @@
+
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Primary SEO -->
+    <title>PP Track - Book Taxi &amp; Travel Online</title>
+
     <meta
       name="description"
-      content="Hire a car with a driver from PP Track. Pick your dates, choose a vehicle and confirm your booking online."
+      content="Book your taxi, car rental and tempo traveller with PP Track. Enjoy easy online booking, real-time tracking and safe travel for every journey."
     />
-    <!-- Kept in step with the chosen scheme by ThemeProvider. -->
+
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="PP Track" />
+
+    <!-- Canonical URL -->
+    <link rel="canonical" href="https://pptrack.in/" />
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="/logo-mark.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Open Graph SEO -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PP Track" />
+    <meta property="og:title" content="PP Track - Book Taxi & Travel Online" />
+    <meta
+      property="og:description"
+      content="Book taxis, car rentals and tempo travellers online with PP Track. Every journey, made easy."
+    />
+    <meta property="og:url" content="https://pptrack.in/" />
+    <meta property="og:image" content="https://pptrack.in/logo-mark.png" />
+    <meta property="og:locale" content="en_IN" />
+
+    <!-- Twitter SEO -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="PP Track - Book Taxi & Travel Online" />
+    <meta
+      name="twitter:description"
+      content="Book your vehicle online with PP Track. Every journey, made easy."
+    />
+    <meta name="twitter:image" content="https://pptrack.in/logo-mark.png" />
+
+    <!-- Google Structured Data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://pptrack.in/#website",
+            "name": "PP Track",
+            "alternateName": "PPTrack",
+            "url": "https://pptrack.in/"
+          },
+          {
+            "@type": "Organization",
+            "@id": "https://pptrack.in/#organization",
+            "name": "PP Track",
+            "url": "https://pptrack.in/",
+            "logo": "https://pptrack.in/logo-mark.png",
+            "description": "Online taxi, car rental and tempo traveller booking service."
+          }
+        ]
+      }
+    </script>
+
+    <!-- Existing Theme Configuration -->
     <meta name="theme-color" content="#0055fd" />
-    <!--
-      Paints the first frame in the scheme the customer last chose, before React
-      mounts. Without this a dark-mode visitor gets a white flash on every load.
-    -->
+
+    <!-- Existing Dark Mode Script -->
     <script>
       (function () {
         try {
@@ -29,10 +88,8 @@
         }
       })();
     </script>
-    <link rel="icon" type="image/png" href="/logo-mark.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>PP Track - Book a vehicle</title>
   </head>
+
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
